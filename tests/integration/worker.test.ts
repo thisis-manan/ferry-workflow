@@ -1,5 +1,10 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
-import { idempotencyKey } from "../../src/db/queries/effects.js";
+import {
+  EffectConflictError,
+  idempotencyKey,
+  normalizeEffect,
+  type TaskEffect,
+} from "../../src/db/queries/effects.js";
 import { createWorkflow } from "../../src/db/queries/workflows.js";
 import { claimTask, completeTask, failTask, requeueExpired } from "../../src/db/queries/tasks.js";
 import { pool } from "../../src/db/pool.js";
@@ -211,7 +216,34 @@ test("each claim records an attempt and the outcome", async () => {
   ]);
 });
 
-test("sending the same email twice stores one row", async () => {
+async function runHandler(
+  task: { id: number; workflowId: number; key: string; name: string },
+  workerId: string,
+): Promise<TaskEffect> {
+  return normalizeEffect(
+    await getHandler(task.name)({
+      taskId: task.id,
+      workflowId: task.workflowId,
+      workerId,
+      idempotencyKey: idempotencyKey(task.workflowId, task.key),
+      signal: AbortSignal.timeout(5_000),
+    }),
+  );
+}
+
+async function effectCounts(key: string): Promise<{ effects: string; emails: string }> {
+  const effects = await pool.query<{ count: string }>(
+    `SELECT count(*)::text AS count FROM task_effects WHERE idempotency_key = $1`,
+    [key],
+  );
+  const emails = await pool.query<{ count: string }>(
+    `SELECT count(*)::text AS count FROM sent_emails WHERE idempotency_key = $1`,
+    [key],
+  );
+  return { effects: effects.rows[0]?.count ?? "0", emails: emails.rows[0]?.count ?? "0" };
+}
+
+test("a handler return does not record an effect until completion", async () => {
   const created = await createWorkflow({
     name: "mail",
     tasks: [{ key: "welcome", name: "send-email" }],
@@ -220,14 +252,8 @@ test("sending the same email twice stores one row", async () => {
   const first = await claimTask("worker-a", 30);
   expect(first).not.toBeNull();
   const key = idempotencyKey(created.id, first!.key);
-  const send = getHandler("send-email");
-  await send({
-    taskId: first!.id,
-    workflowId: first!.workflowId,
-    workerId: "worker-a",
-    idempotencyKey: key,
-    signal: AbortSignal.timeout(1000),
-  });
+  await runHandler(first!, "worker-a");
+  expect(await effectCounts(key)).toEqual({ effects: "0", emails: "0" });
 
   await pool.query(`UPDATE task SET locked_until = now() - interval '1 second' WHERE id = $1`, [
     first!.id,
@@ -236,20 +262,111 @@ test("sending the same email twice stores one row", async () => {
 
   const second = await claimTask("worker-b", 30);
   expect(second?.id).toBe(first!.id);
-  await send({
-    taskId: second!.id,
-    workflowId: second!.workflowId,
-    workerId: "worker-b",
-    idempotencyKey: idempotencyKey(second!.workflowId, second!.key),
-    signal: AbortSignal.timeout(1000),
-  });
-  await completeTask(second!.id, "worker-b", second!.attempts);
+  const effect = await runHandler(second!, "worker-b");
+  expect(await completeTask(second!.id, "worker-b", second!.attempts, effect)).toBe(true);
+  expect(await effectCounts(key)).toEqual({ effects: "1", emails: "1" });
+});
 
-  const emails = await pool.query<{ count: string }>(
-    `SELECT count(*)::text AS count FROM sent_emails WHERE idempotency_key = $1`,
-    [key],
+test("completing each handler writes one effect row", async () => {
+  const created = await createWorkflow({
+    name: "effects",
+    tasks: [
+      { key: "echo", name: "echo" },
+      { key: "mail", name: "send-email" },
+      { key: "chaos", name: "chaos-email" },
+    ],
+  });
+
+  await runWorkerLoop({ workerId: "worker-1", exitWhenIdle: true, leaseSeconds: 30 });
+
+  const rows = await pool.query<{ key: string; handler: string; attempt: number }>(
+    `SELECT t.key, e.handler, e.attempt
+     FROM task t
+     JOIN task_effects e ON e.task_id = t.id
+     WHERE t.workflow_id = $1
+     ORDER BY t.key`,
+    [created.id],
   );
-  expect(emails.rows[0]?.count).toBe("1");
+  expect(rows.rows).toEqual([
+    { key: "chaos", handler: "chaos-email", attempt: 1 },
+    { key: "echo", handler: "echo", attempt: 1 },
+    { key: "mail", handler: "send-email", attempt: 1 },
+  ]);
+
+  const emails = await pool.query<{ idempotency_key: string }>(
+    `SELECT idempotency_key FROM sent_emails ORDER BY idempotency_key`,
+  );
+  expect(emails.rows.map((row) => row.idempotency_key)).toEqual([
+    `${created.id}:chaos`,
+    `${created.id}:mail`,
+  ]);
+});
+
+test("a lost completion fence writes no effect", async () => {
+  const created = await createWorkflow({
+    name: "fence",
+    tasks: [{ key: "echo", name: "echo" }],
+  });
+  const task = await claimTask("worker-a", 30);
+  expect(task).not.toBeNull();
+
+  expect(await completeTask(task!.id, "worker-b", task!.attempts)).toBe(false);
+  expect(await effectCounts(idempotencyKey(created.id, task!.key))).toEqual({
+    effects: "0",
+    emails: "0",
+  });
+
+  const status = await pool.query<{ status: string }>(`SELECT status FROM task WHERE id = $1`, [
+    task!.id,
+  ]);
+  expect(status.rows[0]?.status).toBe("running");
+});
+
+test("a conflicting effect rolls completion back", async () => {
+  const created = await createWorkflow({
+    name: "conflict",
+    tasks: [{ key: "welcome", name: "send-email" }],
+  });
+  const task = await claimTask("worker-a", 30);
+  expect(task).not.toBeNull();
+  const key = idempotencyKey(created.id, task!.key);
+  const effect = await runHandler(task!, "worker-a");
+  expect(await completeTask(task!.id, "worker-a", task!.attempts, effect)).toBe(true);
+
+  await pool.query(
+    `UPDATE task
+     SET status = 'running',
+         locked_by = 'worker-a',
+         locked_until = now() + interval '30 seconds'
+     WHERE id = $1`,
+    [task!.id],
+  );
+
+  await expect(completeTask(task!.id, "worker-a", task!.attempts, effect)).rejects.toBeInstanceOf(
+    EffectConflictError,
+  );
+
+  const status = await pool.query<{ status: string; locked_by: string | null }>(
+    `SELECT status, locked_by FROM task WHERE id = $1`,
+    [task!.id],
+  );
+  expect(status.rows[0]).toMatchObject({ status: "running", locked_by: "worker-a" });
+  expect(await effectCounts(key)).toEqual({ effects: "1", emails: "1" });
+});
+
+test("failure writes no effect", async () => {
+  const created = await createWorkflow({
+    name: "no-effect",
+    tasks: [{ key: "fail", name: "fail" }],
+  });
+
+  const failed = await claimTask("worker-1", 30);
+  expect(failed?.key).toBe("fail");
+  await failTask(failed!.id, "worker-1", failed!.attempts, "fail handler");
+  expect(await effectCounts(idempotencyKey(created.id, "fail"))).toEqual({
+    effects: "0",
+    emails: "0",
+  });
 });
 
 async function waitFor(check: () => Promise<boolean>): Promise<void> {

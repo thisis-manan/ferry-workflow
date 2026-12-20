@@ -1,4 +1,4 @@
-import { idempotencyKey } from "../db/queries/effects.js";
+import { idempotencyKey, normalizeEffect, type TaskEffect } from "../db/queries/effects.js";
 import { claimTask, completeTask, failTask, releaseLease } from "../db/queries/tasks.js";
 import { getHandler } from "./handlers.js";
 import { startHeartbeat } from "./heartbeat.js";
@@ -63,14 +63,16 @@ export async function runWorkerLoop(options: WorkerLoopOptions): Promise<void> {
     signal?.addEventListener("abort", onShutdown, { once: true });
 
     try {
-      await runUntilSettled(task.timeoutMs, () => mark("timeout"), () =>
-        getHandler(task.name)({
-          taskId: task.id,
-          workflowId: task.workflowId,
-          workerId: options.workerId,
-          idempotencyKey: idempotencyKey(task.workflowId, task.key),
-          signal: controller.signal,
-        }),
+      const effect = normalizeEffect(
+        await runUntilSettled(task.timeoutMs, () => mark("timeout"), () =>
+          getHandler(task.name)({
+            taskId: task.id,
+            workflowId: task.workflowId,
+            workerId: options.workerId,
+            idempotencyKey: idempotencyKey(task.workflowId, task.key),
+            signal: controller.signal,
+          }),
+        ),
       );
 
       if (stopReason === "lost_lease") {
@@ -83,7 +85,7 @@ export async function runWorkerLoop(options: WorkerLoopOptions): Promise<void> {
           `timed out after ${task.timeoutMs}ms`,
         );
       } else {
-        const ok = await completeTask(task.id, options.workerId, task.attempts);
+        const ok = await completeTask(task.id, options.workerId, task.attempts, effect);
         if (!ok) {
           console.warn(`completeTask did not update task ${task.id} (lost lease?)`);
         }
@@ -112,14 +114,14 @@ export async function runWorkerLoop(options: WorkerLoopOptions): Promise<void> {
 function runUntilSettled(
   timeoutMs: number,
   markTimeout: () => void,
-  run: () => Promise<void>,
-): Promise<void> {
+  run: () => Promise<TaskEffect | void>,
+): Promise<TaskEffect | void> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       markTimeout();
     }, timeoutMs);
 
-    let pending: Promise<void>;
+    let pending: Promise<TaskEffect | void>;
     try {
       pending = run();
     } catch (err) {
@@ -129,9 +131,9 @@ function runUntilSettled(
     }
 
     pending.then(
-      () => {
+      (effect) => {
         clearTimeout(timer);
-        resolve();
+        resolve(effect);
       },
       (err: unknown) => {
         clearTimeout(timer);

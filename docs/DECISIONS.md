@@ -40,9 +40,9 @@ Short record of choices already in the code. Known gaps are in [REVIEW.md](REVIE
 
 ### 007: Delivery is at-least-once
 
-- **Decision:** A crash after a side effect and before `completeTask` runs the handler again. Idempotency is a unique `sent_emails` row keyed by `workflowId:taskKey`, and only the email handlers write it. That insert is not in the same transaction as completion.
-- **Alternatives:** Exactly-once execution. Idempotency inside every handler, committed with the task.
-- **Why:** The scheduler can guarantee a single owner of a row, not a single execution of user code. The email table is the demo of the effect-side rule. Extending that rule to every handler is listed in [REVIEW.md](REVIEW.md).
+- **Decision:** A crash after the handler returns and before `completeTask` runs the handler again. Completion writes one `task_effects` row keyed by `workflowId:taskKey` in the same transaction as `status = 'done'`. `send-email` and `chaos-email` return the email; `completeTask` inserts `sent_emails` on that transaction too. A conflicting insert rolls the completion back. Failure and lease release write no effect row.
+- **Alternatives:** Exactly-once execution. Handlers writing their own side effect before completion. `ON CONFLICT DO NOTHING` that still marks the task done.
+- **Why:** The scheduler can guarantee a single owner of a row, not a single execution of user code. Recording the effect with completion is what makes a retry safe for the database write. An external call still needs its own idempotency.
 
 ### 008: One database, three processes
 

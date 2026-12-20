@@ -2,6 +2,13 @@ import pg from "pg";
 import { backoffMs } from "../../core/backoff.js";
 import { LEASE_SECONDS, MAX_ATTEMPTS } from "../../core/states.js";
 import { pool } from "../pool.js";
+import {
+  idempotencyKey,
+  normalizeEffect,
+  recordSentEmail,
+  recordTaskEffect,
+  type TaskEffect,
+} from "./effects.js";
 
 type DbClient = pg.Pool | pg.PoolClient;
 
@@ -97,9 +104,14 @@ export async function completeTask(
   taskId: number,
   workerId: string,
   attempts: number,
+  effect?: TaskEffect,
 ): Promise<boolean> {
   return withTransaction(async (client) => {
-    const { rows } = await client.query<{ workflow_id: string }>(
+    const { rows } = await client.query<{
+      workflow_id: string;
+      key: string;
+      name: string;
+    }>(
       `WITH finished AS (
          UPDATE task
          SET status = 'done',
@@ -109,7 +121,7 @@ export async function completeTask(
            AND status = 'running'
            AND locked_by = $2
            AND attempts = $3
-         RETURNING id, workflow_id, attempts
+         RETURNING id, workflow_id, attempts, key, name
        ),
        recorded AS (
          UPDATE task_attempts
@@ -120,12 +132,21 @@ export async function completeTask(
            AND task_attempts.attempt = finished.attempts
            AND task_attempts.finished_at IS NULL
        )
-       SELECT workflow_id FROM finished`,
+       SELECT workflow_id, key, name FROM finished`,
       [taskId, workerId, attempts],
     );
     const row = rows[0];
     if (!row) return false;
-    await refreshWorkflowStatus(client, Number(row.workflow_id));
+
+    const workflowId = Number(row.workflow_id);
+    const key = idempotencyKey(workflowId, row.key);
+    const recorded = normalizeEffect(effect);
+    await recordTaskEffect(client, key, taskId, attempts, row.name);
+    if (recorded.kind === "email") {
+      await recordSentEmail(client, key, taskId, recorded.recipient);
+    }
+
+    await refreshWorkflowStatus(client, workflowId);
     return true;
   });
 }
