@@ -10,6 +10,7 @@ export type TaskInput = {
   key?: string;
   dependsOn?: string[];
   timeoutMs?: number;
+  runAt?: string;
 };
 
 export type NormalizedTask = {
@@ -17,6 +18,7 @@ export type NormalizedTask = {
   key: string;
   dependsOn: string[];
   timeoutMs?: number;
+  runAt?: string;
 };
 
 export class InvalidWorkflowError extends Error {
@@ -32,6 +34,7 @@ export function normalizeTasks(tasks: TaskInput[]): NormalizedTask[] {
     key: task.key ?? task.name,
     dependsOn: [...new Set(task.dependsOn ?? [])],
     timeoutMs: task.timeoutMs,
+    runAt: task.runAt,
   }));
 }
 

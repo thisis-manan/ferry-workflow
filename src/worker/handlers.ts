@@ -81,6 +81,11 @@ export class UnknownHandlerError extends Error {
   }
 }
 
+export function registerHandler(name: string, handler: TaskHandler): void {
+  if (name.length === 0) throw new Error("handler name is required");
+  handlers[name] = handler;
+}
+
 export function getHandler(taskName: string): TaskHandler {
   const handler = handlers[taskName];
   if (!handler) throw new UnknownHandlerError(taskName);

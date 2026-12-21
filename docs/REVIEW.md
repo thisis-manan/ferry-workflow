@@ -12,12 +12,12 @@ The scheduler is the solid part.
 - `completeTask`, `failTask`, and `extendLease` all require `status = 'running'`, the same `locked_by`, and the same `attempts`. A worker that lost the lease cannot mark the task done.
 - A failure either sets `run_at` forward with full-jitter backoff or sets the task to `failed` when `attempts` reaches `max_attempts`.
 - The reaper sets an expired lease back to `pending`, or to `failed` when the attempts are used up, and records the attempt as `expired`.
-- Creating a workflow rejects duplicate keys, self-loops, unknown dependencies, cycles, and more than 100 tasks. A failed parent fails its pending descendants inside `refreshWorkflowStatus`, in the same transaction as the task write that caused it.
+- Creating a workflow rejects duplicate keys, self-loops, unknown dependencies, cycles, and more than 100 tasks. An optional `runAt` (ISO-8601 with an offset) is stored as `run_at`. A task `runAt` overrides the workflow time. Omitted means `now()`. A failed parent fails its pending descendants inside `refreshWorkflowStatus`, in the same transaction as the task write that caused it.
 - A lost lease aborts the handler. That worker does not call `completeTask` or `failTask`, and it does not claim another task until the handler settles. A heartbeat query that throws is the same path.
 - A timeout aborts the handler and fails the attempt only after the handler settles. If the handler returns after the deadline, the attempt is still failed.
 - `SIGINT` and `SIGTERM` stop new claims, abort the current handler, and release the lease when this worker still owns the attempt (`outcome = 'released'`). A handler that ignores abort and returns is still released, not completed.
 - `send-email` rejects when `ctx.signal` is already aborted.
-- An unknown handler name fails the attempt. It does not run as `echo`.
+- `registerHandler` adds or replaces a handler on the worker map. Built-in names stay registered. An unknown handler name fails the attempt. It does not run as `echo`.
 - Admin routes require `Authorization: Bearer $API_TOKEN`. `GET /health` does not. `GET /dead-letter` pages with `limit` (default 50, max 100) and `offset`. `POST /dead-letter/:id/retry` rejects with `parent_not_done` when a parent is not `done` and is not part of the same retry.
 - Completing a task writes one `task_effects` row in the same transaction as `status = 'done'`, fenced by `locked_by` and `attempts`. The key is `workflowId:taskKey`. A fence miss writes nothing. A conflicting insert rolls the completion back.
 - `send-email` and `chaos-email` return the email. `completeTask` inserts `sent_emails` in that same transaction. Handlers do not write the row themselves.
@@ -36,11 +36,11 @@ A crash after the handler returns and before `completeTask` runs the handler aga
 
 ### The API is a shared admin token
 
-`API_TOKEN` is one bearer secret for every admin route. There are no users, roles, or per-request audit. `GET /health` is open. The handler map is fixed in the worker, and it includes `fail`, `sleep`, and `chaos-email`.
+`API_TOKEN` is one bearer secret for every admin route. There are no users, roles, or per-request audit. `GET /health` is open. The built-in handler map includes `fail`, `sleep`, and `chaos-email`.
 
 ### The product surface is smaller than the schema
 
-`run_at` exists, and callers cannot set it. There is no cancel, pause, or priority. Handlers are not registered by the application. They are a map in `src/worker/handlers.ts`. Primary keys are `bigserial`, and the API turns them into JavaScript numbers, which stop being exact past 2^53.
+There is no cancel, pause, or priority. Primary keys are `bigserial`, and the API turns them into JavaScript numbers, which stop being exact past 2^53.
 
 ### Nothing has measured throughput
 
@@ -50,6 +50,4 @@ Dead letter is `task.status = 'failed'` plus the two routes. There is no separat
 
 ## Possible improvements
 
-1. Let the application register handlers, and accept a start time on create.
-
-After that, the stretch list is still open: task priorities, OpenTelemetry, Prometheus metrics, and autoscaling workers on queue depth. None of those fix the limitations above.
+The stretch list is still open: task priorities, OpenTelemetry, Prometheus metrics, and autoscaling workers on queue depth. None of those fix the limitations above.

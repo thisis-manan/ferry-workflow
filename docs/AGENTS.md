@@ -20,4 +20,4 @@ Ferry is a Postgres-backed workflow engine. Read [ARCHITECTURE.md](ARCHITECTURE.
 
 ## Scope
 
-One focused change. Do not add a package split, a new queue, or a new service. Handlers stay in `src/worker` until Ferry is embedded in another program.
+One focused change. Do not add a package split, a new queue, or a new service. Handlers stay in `src/worker`. An embedding program calls `registerHandler` before the claim loop. Do not accept handler code over HTTP.

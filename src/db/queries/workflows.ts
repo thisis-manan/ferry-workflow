@@ -111,8 +111,16 @@ export async function createWorkflow(input: CreateWorkflowBody): Promise<{ id: n
     const idByKey = new Map<string, string>();
     for (const task of tasks) {
       const inserted = await client.query<{ id: string }>(
-        `INSERT INTO task (workflow_id, key, name, timeout_ms) VALUES ($1, $2, $3, $4) RETURNING id`,
-        [workflow.id, task.key, task.name, task.timeoutMs ?? DEFAULT_TIMEOUT_MS],
+        `INSERT INTO task (workflow_id, key, name, timeout_ms, run_at)
+         VALUES ($1, $2, $3, $4, COALESCE($5::timestamptz, now()))
+         RETURNING id`,
+        [
+          workflow.id,
+          task.key,
+          task.name,
+          task.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+          task.runAt ?? input.runAt ?? null,
+        ],
       );
       const row = inserted.rows[0];
       if (!row) throw new Error("INSERT INTO task returned no row");

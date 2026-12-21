@@ -8,7 +8,7 @@ import {
 import { createWorkflow } from "../../src/db/queries/workflows.js";
 import { claimTask, completeTask, failTask, requeueExpired } from "../../src/db/queries/tasks.js";
 import { pool } from "../../src/db/pool.js";
-import { getHandler } from "../../src/worker/handlers.js";
+import { getHandler, registerHandler } from "../../src/worker/handlers.js";
 import { runWorkerLoop } from "../../src/worker/worker.js";
 import { resetDatabase } from "../helpers/db.js";
 
@@ -469,4 +469,45 @@ test("shutdown releases the current lease", async () => {
     [id],
   );
   expect(attempt.rows[0]?.outcome).toBe("released");
+});
+
+test("a registered handler runs to completion", async () => {
+  registerHandler("ping", async () => {});
+  const { id } = await createWorkflow({
+    name: "custom",
+    tasks: [{ name: "ping" }],
+  });
+
+  await runWorkerLoop({ workerId: "worker-1", exitWhenIdle: true, maxTasks: 1, leaseSeconds: 30 });
+
+  const row = await pool.query<{ status: string }>(
+    `SELECT status FROM task WHERE workflow_id = $1`,
+    [id],
+  );
+  expect(row.rows[0]?.status).toBe("done");
+});
+
+test("runAt delays a claim until that time", async () => {
+  const later = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const earlier = new Date(Date.now() - 60 * 1000).toISOString();
+  const { id } = await createWorkflow({
+    name: "later",
+    runAt: later,
+    tasks: [
+      { key: "soon", name: "echo", runAt: earlier },
+      { key: "later", name: "echo" },
+    ],
+  });
+
+  const times = await pool.query<{ key: string; run_at: Date }>(
+    `SELECT key, run_at FROM task WHERE workflow_id = $1`,
+    [id],
+  );
+  const byKey = new Map(times.rows.map((row) => [row.key, row.run_at.toISOString()]));
+  expect(byKey.get("later")).toBe(later);
+  expect(byKey.get("soon")).toBe(earlier);
+
+  const claimed = await claimTask("worker-1", 30);
+  expect(claimed?.key).toBe("soon");
+  expect(await claimTask("worker-2", 30)).toBeNull();
 });

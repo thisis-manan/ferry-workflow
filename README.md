@@ -41,7 +41,8 @@ curl -s http://localhost:3000/health
 
 ## Features
 
-- Workflow DAG (create via API, cycle detection, 100-task cap)
+- Workflow DAG (create via API, cycle detection, 100-task cap, optional `runAt`)
+- Handlers added with `registerHandler` (built-ins stay registered)
 - Task claim with `SKIP LOCKED`, leases, heartbeats, reaper
 - Retries with jittered backoff; paged dead-letter list and manual retry
 - Bearer token on admin routes (`API_TOKEN`)

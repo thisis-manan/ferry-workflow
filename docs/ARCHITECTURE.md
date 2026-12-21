@@ -49,6 +49,8 @@ A handler that ignores `AbortSignal` can still overlap the worker that reclaims 
 
 A failed claim, completion write, or requeue is logged and that process keeps polling. `SIGINT` and `SIGTERM` stop both loops. The reaper sleep ends on that signal instead of waiting out `REAPER_POLL_MS`.
 
+Create accepts an optional `runAt`. A task `runAt` overrides it. The worker resolves a task name with `getHandler`. `registerHandler` adds a name before the claim loop starts.
+
 ## Configuration
 
 | Env | Default | Purpose |

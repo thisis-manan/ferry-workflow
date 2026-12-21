@@ -91,6 +91,38 @@ test("POST /workflows returns 400 when the task list is over the cap", async () 
   expect(res.status).toBe(400);
 });
 
+test("POST /workflows stores runAt and rejects a timestamp without an offset", async () => {
+  const runAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const res = await fetch(`${baseUrl}/workflows`, {
+    method: "POST",
+    headers: authHeaders(true),
+    body: JSON.stringify({
+      name: "later",
+      runAt,
+      tasks: [{ name: "a" }],
+    }),
+  });
+  expect(res.status).toBe(201);
+  const { id } = (await res.json()) as { id: number };
+
+  const stored = await pool.query<{ run_at: Date }>(
+    `SELECT run_at FROM task WHERE workflow_id = $1`,
+    [id],
+  );
+  expect(stored.rows[0]?.run_at.toISOString()).toBe(runAt);
+
+  const bad = await fetch(`${baseUrl}/workflows`, {
+    method: "POST",
+    headers: authHeaders(true),
+    body: JSON.stringify({
+      name: "later",
+      runAt: "2026-12-22T03:00:00",
+      tasks: [{ name: "a" }],
+    }),
+  });
+  expect(bad.status).toBe(400);
+});
+
 test("POST /workflows returns 401 without a token", async () => {
   const res = await fetch(`${baseUrl}/workflows`, {
     method: "POST",

@@ -28,7 +28,7 @@ Short record of choices already in the code. Known gaps are in [REVIEW.md](REVIE
 
 ### 005: Time comes from the database
 
-- **Decision:** `run_at`, `locked_until`, and attempt timestamps use `now()` in SQL.
+- **Decision:** `locked_until` and attempt timestamps use `now()` in SQL. The initial `run_at` does too, unless create sets it. Eligibility still compares `run_at` to `now()`.
 - **Alternatives:** The worker's clock.
 - **Why:** Workers can disagree about the time. Eligibility and expiry have to use one clock.
 
@@ -61,3 +61,15 @@ Short record of choices already in the code. Known gaps are in [REVIEW.md](REVIE
 - **Decision:** `claimTask` and `requeueExpired` errors are logged and the loop polls again. `failTask` and `releaseLease` errors after the handler settles are logged and that worker keeps claiming. `SIGINT` / `SIGTERM` abort the reaper sleep. Both processes call `pool.end()` when the loop ends.
 - **Alternatives:** Let the query rejection crash the process and rely on a supervisor to restart it. Leave the reaper blocked in `setTimeout` until `REAPER_POLL_MS` elapses.
 - **Why:** A Postgres blip should not drop a worker that can claim on the next poll. Shutdown should not sit through the rest of the reaper interval. The row stays leased until it expires, and the reaper can requeue it.
+
+### 011: The application registers handlers
+
+- **Decision:** `registerHandler(name, handler)` adds or replaces a name on the worker map. Built-ins (`echo`, `fail`, `sleep`, `send-email`, `chaos-email`) are registered when the worker module loads. An unknown name fails the attempt.
+- **Alternatives:** A fixed map. Loading handler code from the database or from an HTTP body.
+- **Why:** An embedding program needs its own task functions without editing Ferry. The function still runs in the worker process. The API does not accept handler code.
+
+### 012: Create can set the first `run_at`
+
+- **Decision:** Create accepts an optional `runAt`, an ISO-8601 timestamp with an offset. A task may set its own, and that value wins. Otherwise every task uses the workflow time. Omitted means `now()` in SQL.
+- **Alternatives:** Always `now()`. A delay in seconds added on the API clock.
+- **Why:** `run_at` already gates the claim. The caller names an absolute instant. The database clock decides when that instant has passed.
