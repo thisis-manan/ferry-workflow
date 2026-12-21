@@ -15,7 +15,8 @@ The scheduler is the solid part.
 - Creating a workflow rejects duplicate keys, self-loops, unknown dependencies, and cycles. A failed parent fails its pending descendants inside `refreshWorkflowStatus`, in the same transaction as the task write that caused it.
 - A lost lease aborts the handler. That worker does not call `completeTask` or `failTask`, and it does not claim another task until the handler settles. A heartbeat query that throws is the same path.
 - A timeout aborts the handler and fails the attempt only after the handler settles. If the handler returns after the deadline, the attempt is still failed.
-- `SIGINT` and `SIGTERM` stop new claims, abort the current handler, and release the lease when this worker still owns the attempt (`outcome = 'released'`).
+- `SIGINT` and `SIGTERM` stop new claims, abort the current handler, and release the lease when this worker still owns the attempt (`outcome = 'released'`). A handler that ignores abort and returns is still released, not completed.
+- `send-email` rejects when `ctx.signal` is already aborted.
 - An unknown handler name fails the attempt. It does not run as `echo`.
 - `POST /dead-letter/:id/retry` rejects with `parent_not_done` when a parent is not `done` and is not part of the same retry.
 - Completing a task writes one `task_effects` row in the same transaction as `status = 'done'`, fenced by `locked_by` and `attempts`. The key is `workflowId:taskKey`. A fence miss writes nothing. A conflicting insert rolls the completion back.
@@ -26,7 +27,7 @@ The scheduler is the solid part.
 
 ### A handler that ignores abort can still overlap a reclaim
 
-The worker waits for the handler promise and will not complete a row it no longer owns. The reaper does not. After `locked_until`, another worker can claim the task while the first handler is still running. `sleep` and `chaos-email` listen. `send-email` does not. The database effect is written only by the worker that still owns the lease at completion, so the overlap does not insert a second `task_effects` or `sent_emails` row. It can still overlap any work the handler does outside that transaction.
+The worker waits for the handler promise and will not complete a row it no longer owns. The reaper does not. After `locked_until`, another worker can claim the task while the first handler is still running. `sleep`, `chaos-email`, and `send-email` observe abort. `echo` does not. After abort, a handler that returns anyway is not completed: timeout fails the attempt, shutdown releases the lease, and a lost lease writes nothing. The overlap can still run work the handler does outside that transaction. A handler that never settles still blocks that worker.
 
 ### Handler execution is still at-least-once
 
@@ -52,9 +53,8 @@ Dead letter is `task.status = 'failed'` plus the two routes. There is no separat
 
 ## Possible improvements
 
-1. Make `send-email` observe the abort signal. Treat a handler that ignores the signal as unable to run, not as a successful race.
-2. Put authentication in front of the API before it is reachable off localhost. Cap tasks per workflow and paginate the dead-letter list.
-3. Keep the worker and reaper alive across a failed query, and wake the reaper sleep on `SIGTERM`.
-4. Let the application register handlers, and accept a start time on create.
+1. Put authentication in front of the API before it is reachable off localhost. Cap tasks per workflow and paginate the dead-letter list.
+2. Keep the worker and reaper alive across a failed query, and wake the reaper sleep on `SIGTERM`.
+3. Let the application register handlers, and accept a start time on create.
 
 After that, the stretch list is still open: task priorities, OpenTelemetry, Prometheus metrics, and autoscaling workers on queue depth. None of those fix the limitations above.

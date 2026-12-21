@@ -1,0 +1,23 @@
+import { expect, test } from "vitest";
+import { getHandler } from "../../src/worker/handlers.js";
+
+const ctx = {
+  taskId: 1,
+  workflowId: 1,
+  workerId: "worker-1",
+  idempotencyKey: "1:welcome",
+};
+
+test("send-email returns the recipient when the signal is live", async () => {
+  const send = getHandler("send-email");
+  await expect(send({ ...ctx, signal: new AbortController().signal })).resolves.toEqual({
+    kind: "email",
+    recipient: "1:welcome",
+  });
+});
+
+test("send-email rejects when the signal is already aborted", async () => {
+  const send = getHandler("send-email");
+  const signal = AbortSignal.abort();
+  await expect(send({ ...ctx, signal })).rejects.toThrow("task timed out");
+});

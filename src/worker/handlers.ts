@@ -39,6 +39,9 @@ const sleep: TaskHandler = async (ctx) => {
 };
 
 const sendEmail: TaskHandler = async (ctx) => {
+  if (ctx.signal.aborted) {
+    throw new Error("task timed out");
+  }
   return { kind: "email", recipient: ctx.idempotencyKey };
 };
 

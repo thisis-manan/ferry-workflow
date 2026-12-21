@@ -22,7 +22,7 @@ Short record of choices already in the code. Known gaps are in [REVIEW.md](REVIE
 
 ### 004: Fencing is `locked_by` plus `attempts`
 
-- **Decision:** `completeTask`, `failTask`, and `extendLease` update a row only when it is `running`, `locked_by` is this worker, and `attempts` is the attempt that worker claimed. The lease duration defaults to 30 seconds. The heartbeat runs at about one third of that. A failed heartbeat aborts the handler, and that worker does not complete or fail the row. `SIGINT` / `SIGTERM` abort the current handler and, if this worker still owns the attempt, set the task back to `pending` with outcome `released`. Task completion, attempt outcome, descendant failure, and workflow status commit in one transaction.
+- **Decision:** `completeTask`, `failTask`, and `extendLease` update a row only when it is `running`, `locked_by` is this worker, and `attempts` is the attempt that worker claimed. The lease duration defaults to 30 seconds. The heartbeat runs at about one third of that. A failed heartbeat aborts the handler, and that worker does not complete or fail the row. `SIGINT` / `SIGTERM` abort the current handler and, if this worker still owns the attempt, set the task back to `pending` with outcome `released`. A handler that ignores abort and returns is still released, not completed. Task completion, attempt outcome, descendant failure, and workflow status commit in one transaction.
 - **Alternatives:** A lease timestamp alone. A generation token in a separate column.
 - **Why:** `attempts` already increments on claim, so it is a fence. A worker whose lease expired cannot complete a task that someone else has reclaimed.
 

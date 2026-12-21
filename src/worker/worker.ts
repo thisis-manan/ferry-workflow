@@ -84,6 +84,9 @@ export async function runWorkerLoop(options: WorkerLoopOptions): Promise<void> {
           task.attempts,
           `timed out after ${task.timeoutMs}ms`,
         );
+      } else if (stopReason === "shutdown") {
+        // A handler that ignored abort and returned is still an aborted run.
+        await releaseLease(task.id, options.workerId, task.attempts);
       } else {
         const ok = await completeTask(task.id, options.workerId, task.attempts, effect);
         if (!ok) {

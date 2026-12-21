@@ -45,7 +45,7 @@ Rough expectation: tens of workers on a single small Postgres instance is fine f
 - **Fencing** on `locked_by` + `attempts` prevents a stale worker from committing completion.
 - Completion records one `task_effects` row, and the email demo row when the handler returns one, in that same fenced transaction.
 
-A handler that ignores `AbortSignal` can still overlap the worker that reclaims the row. The database effect is written only by the worker that still owns the lease. That limit is in [REVIEW.md](REVIEW.md).
+A handler that ignores `AbortSignal` can still overlap the worker that reclaims the row. After abort, a return from that handler is not treated as success. The database effect is written only by the worker that still owns the lease. That limit is in [REVIEW.md](REVIEW.md).
 
 ## Configuration
 
