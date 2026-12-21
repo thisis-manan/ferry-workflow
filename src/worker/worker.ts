@@ -1,5 +1,11 @@
 import { idempotencyKey, normalizeEffect, type TaskEffect } from "../db/queries/effects.js";
-import { claimTask, completeTask, failTask, releaseLease } from "../db/queries/tasks.js";
+import {
+  claimTask,
+  completeTask,
+  failTask,
+  releaseLease,
+  type ClaimedTask,
+} from "../db/queries/tasks.js";
 import { getHandler } from "./handlers.js";
 import { startHeartbeat } from "./heartbeat.js";
 
@@ -15,6 +21,7 @@ export type WorkerLoopOptions = {
   leaseSeconds?: number;
   maxTasks?: number;
   signal?: AbortSignal;
+  claim?: (workerId: string, leaseSeconds?: number) => Promise<ClaimedTask | null>;
 };
 
 export async function runWorkerLoop(options: WorkerLoopOptions): Promise<void> {
@@ -38,10 +45,18 @@ export async function runWorkerLoop(options: WorkerLoopOptions): Promise<void> {
         );
       }));
   const running = options.running ?? { current: true };
+  const claim = options.claim ?? claimTask;
   let finished = 0;
 
   while (running.current && !signal?.aborted) {
-    const task = await claimTask(options.workerId, options.leaseSeconds);
+    let task: ClaimedTask | null;
+    try {
+      task = await claim(options.workerId, options.leaseSeconds);
+    } catch (err) {
+      console.error("claimTask failed", err);
+      await sleep(POLL_MS);
+      continue;
+    }
     if (!task) {
       if (options.exitWhenIdle) return;
       await sleep(POLL_MS);
@@ -97,11 +112,19 @@ export async function runWorkerLoop(options: WorkerLoopOptions): Promise<void> {
       if (stopReason === "lost_lease") {
         // The handler stopped after the lease moved on. Leave the row alone.
       } else if (stopReason === "shutdown") {
-        await releaseLease(task.id, options.workerId, task.attempts);
+        try {
+          await releaseLease(task.id, options.workerId, task.attempts);
+        } catch (releaseErr) {
+          console.error(`releaseLease failed for task ${task.id}`, releaseErr);
+        }
       } else {
         console.error(`task ${task.id} failed`, err);
         const message = err instanceof Error ? err.message : String(err);
-        await failTask(task.id, options.workerId, task.attempts, message);
+        try {
+          await failTask(task.id, options.workerId, task.attempts, message);
+        } catch (failErr) {
+          console.error(`failTask failed for task ${task.id}`, failErr);
+        }
       }
     } finally {
       signal?.removeEventListener("abort", onShutdown);

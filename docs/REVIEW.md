@@ -22,6 +22,7 @@ The scheduler is the solid part.
 - Completing a task writes one `task_effects` row in the same transaction as `status = 'done'`, fenced by `locked_by` and `attempts`. The key is `workflowId:taskKey`. A fence miss writes nothing. A conflicting insert rolls the completion back.
 - `send-email` and `chaos-email` return the email. `completeTask` inserts `sent_emails` in that same transaction. Handlers do not write the row themselves.
 - Claim, completion, failure, and expiry record `task_attempts` in the same statement as the task update.
+- A failed `claimTask`, `failTask`, `releaseLease`, or `requeueExpired` is logged and the loop continues. The worker and the reaper close the pool when the loop ends. `SIGINT` and `SIGTERM` abort the reaper sleep, so shutdown does not wait out `REAPER_POLL_MS`.
 
 ## Limitations
 
@@ -37,10 +38,6 @@ A crash after the handler returns and before `completeTask` runs the handler aga
 
 `API_TOKEN` is one bearer secret for every admin route. There are no users, roles, or per-request audit. `GET /health` is open. The handler map is fixed in the worker, and it includes `fail`, `sleep`, and `chaos-email`.
 
-### A database error exits the process
-
-`claimTask` and `requeueExpired` are not caught. A failed query rejects the worker or reaper loop, and `pool.end()` does not run. The reaper's sleep also ignores `SIGTERM`, so shutdown waits out `REAPER_POLL_MS`.
-
 ### The product surface is smaller than the schema
 
 `run_at` exists, and callers cannot set it. There is no cancel, pause, or priority. Handlers are not registered by the application. They are a map in `src/worker/handlers.ts`. Primary keys are `bigserial`, and the API turns them into JavaScript numbers, which stop being exact past 2^53.
@@ -53,7 +50,6 @@ Dead letter is `task.status = 'failed'` plus the two routes. There is no separat
 
 ## Possible improvements
 
-1. Keep the worker and reaper alive across a failed query, and wake the reaper sleep on `SIGTERM`.
-2. Let the application register handlers, and accept a start time on create.
+1. Let the application register handlers, and accept a start time on create.
 
 After that, the stretch list is still open: task priorities, OpenTelemetry, Prometheus metrics, and autoscaling workers on queue depth. None of those fix the limitations above.

@@ -47,6 +47,8 @@ Rough expectation: tens of workers on a single small Postgres instance is fine f
 
 A handler that ignores `AbortSignal` can still overlap the worker that reclaims the row. After abort, a return from that handler is not treated as success. The database effect is written only by the worker that still owns the lease. That limit is in [REVIEW.md](REVIEW.md).
 
+A failed claim, completion write, or requeue is logged and that process keeps polling. `SIGINT` and `SIGTERM` stop both loops. The reaper sleep ends on that signal instead of waiting out `REAPER_POLL_MS`.
+
 ## Configuration
 
 | Env | Default | Purpose |

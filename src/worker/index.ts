@@ -16,10 +16,13 @@ process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 
 console.log(`Ferry worker ${workerId} started`);
-await runWorkerLoop({
-  workerId,
-  running,
-  signal: shutdown.signal,
-  leaseSeconds: Number.isFinite(leaseSeconds) && leaseSeconds > 0 ? leaseSeconds : undefined,
-});
-await pool.end();
+try {
+  await runWorkerLoop({
+    workerId,
+    running,
+    signal: shutdown.signal,
+    leaseSeconds: Number.isFinite(leaseSeconds) && leaseSeconds > 0 ? leaseSeconds : undefined,
+  });
+} finally {
+  await pool.end();
+}
