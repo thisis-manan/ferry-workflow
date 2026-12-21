@@ -52,6 +52,7 @@ A handler that ignores `AbortSignal` can still overlap the worker that reclaims 
 | Env | Default | Purpose |
 | ----- | -------- | ------- |
 | `DATABASE_URL` | required | Postgres connection |
+| `API_TOKEN` | required (API process) | Bearer token for admin routes |
 | `LEASE_SECONDS` | `30` | Worker lease duration |
 | `REAPER_POLL_MS` | `1000` | Reaper loop interval |
 | `WORKER_ID` | random UUID | Fencing identity |

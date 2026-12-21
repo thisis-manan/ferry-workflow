@@ -3,7 +3,9 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { createApp } from "../../src/api/app.js";
+import { MAX_TASKS_PER_WORKFLOW } from "../../src/core/states.js";
 import { pool } from "../../src/db/pool.js";
+import { authHeaders } from "../helpers/api.js";
 import { resetDatabase } from "../helpers/db.js";
 
 let server: Server;
@@ -31,7 +33,7 @@ afterAll(async () => {
 test("POST /workflows creates workflow and tasks in one transaction", async () => {
   const res = await fetch(`${baseUrl}/workflows`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: authHeaders(true),
     body: JSON.stringify({
       name: "demo",
       tasks: [{ name: "a" }, { name: "b" }],
@@ -54,7 +56,7 @@ test("POST /workflows creates workflow and tasks in one transaction", async () =
 test("POST /workflows returns 400 for invalid body", async () => {
   const res = await fetch(`${baseUrl}/workflows`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: authHeaders(true),
     body: JSON.stringify({ name: "demo", tasks: [] }),
   });
   expect(res.status).toBe(400);
@@ -63,7 +65,7 @@ test("POST /workflows returns 400 for invalid body", async () => {
 test("POST /workflows returns 400 when tasks form a cycle", async () => {
   const res = await fetch(`${baseUrl}/workflows`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: authHeaders(true),
     body: JSON.stringify({
       name: "cycle",
       tasks: [
@@ -75,4 +77,26 @@ test("POST /workflows returns 400 when tasks form a cycle", async () => {
   expect(res.status).toBe(400);
   const body = (await res.json()) as { error: string };
   expect(body.error).toBe("invalid_workflow");
+});
+
+test("POST /workflows returns 400 when the task list is over the cap", async () => {
+  const res = await fetch(`${baseUrl}/workflows`, {
+    method: "POST",
+    headers: authHeaders(true),
+    body: JSON.stringify({
+      name: "too-big",
+      tasks: Array.from({ length: MAX_TASKS_PER_WORKFLOW + 1 }, (_, i) => ({ name: `t${i}` })),
+    }),
+  });
+  expect(res.status).toBe(400);
+});
+
+test("POST /workflows returns 401 without a token", async () => {
+  const res = await fetch(`${baseUrl}/workflows`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "demo", tasks: [{ name: "a" }] }),
+  });
+  expect(res.status).toBe(401);
+  expect(await res.json()).toEqual({ error: "unauthorized" });
 });

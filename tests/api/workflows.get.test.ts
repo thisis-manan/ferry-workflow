@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { createApp } from "../../src/api/app.js";
 import { pool } from "../../src/db/pool.js";
+import { authHeaders } from "../helpers/api.js";
 import { resetDatabase } from "../helpers/db.js";
 
 let server: Server;
@@ -31,7 +32,7 @@ afterAll(async () => {
 test("GET /workflows/:id returns workflow and tasks", async () => {
   const post = await fetch(`${baseUrl}/workflows`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: authHeaders(true),
     body: JSON.stringify({
       name: "demo",
       tasks: [{ name: "a" }, { name: "b" }],
@@ -39,7 +40,7 @@ test("GET /workflows/:id returns workflow and tasks", async () => {
   });
   const { id } = (await post.json()) as { id: number };
 
-  const res = await fetch(`${baseUrl}/workflows/${id}`);
+  const res = await fetch(`${baseUrl}/workflows/${id}`, { headers: authHeaders() });
   expect(res.status).toBe(200);
   const body = (await res.json()) as {
     workflow: { id: number; name: string; status: string };
@@ -52,6 +53,6 @@ test("GET /workflows/:id returns workflow and tasks", async () => {
 });
 
 test("GET /workflows/:id returns 404 for unknown id", async () => {
-  const res = await fetch(`${baseUrl}/workflows/99999`);
+  const res = await fetch(`${baseUrl}/workflows/99999`, { headers: authHeaders() });
   expect(res.status).toBe(404);
 });

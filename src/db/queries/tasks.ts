@@ -1,6 +1,6 @@
 import pg from "pg";
 import { backoffMs } from "../../core/backoff.js";
-import { LEASE_SECONDS, MAX_ATTEMPTS } from "../../core/states.js";
+import { DEAD_LETTER_PAGE_SIZE, LEASE_SECONDS, MAX_ATTEMPTS } from "../../core/states.js";
 import { pool } from "../pool.js";
 import {
   idempotencyKey,
@@ -288,7 +288,10 @@ export type DeadTask = {
   lastError: string | null;
 };
 
-export async function listDeadTasks(): Promise<DeadTask[]> {
+export async function listDeadTasks(
+  limit = DEAD_LETTER_PAGE_SIZE,
+  offset = 0,
+): Promise<DeadTask[]> {
   const { rows } = await pool.query<{
     id: string;
     workflow_id: string;
@@ -309,7 +312,9 @@ export async function listDeadTasks(): Promise<DeadTask[]> {
      FROM task t
      JOIN workflows w ON w.id = t.workflow_id
      WHERE t.status = 'failed'
-     ORDER BY t.id`,
+     ORDER BY t.id
+     LIMIT $1 OFFSET $2`,
+    [limit, offset],
   );
 
   return rows.map((row) => ({

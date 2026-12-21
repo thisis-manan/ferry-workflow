@@ -1,3 +1,5 @@
+import { MAX_TASKS_PER_WORKFLOW } from "./states.js";
+
 export type TaskNode = {
   key: string;
   dependsOn: string[];
@@ -70,6 +72,9 @@ export function topologicalOrder(tasks: TaskNode[]): string[] | null {
 }
 
 export function validateTasks(tasks: NormalizedTask[]): string | null {
+  if (tasks.length > MAX_TASKS_PER_WORKFLOW) {
+    return `workflow has more than ${MAX_TASKS_PER_WORKFLOW} tasks`;
+  }
   const keys = new Set<string>();
   for (const task of tasks) {
     if (keys.has(task.key)) return `duplicate task key: ${task.key}`;

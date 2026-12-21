@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_TASKS_PER_WORKFLOW } from "./states.js";
 
 const taskDefinitionSchema = z.object({
   name: z.string().min(1),
@@ -9,7 +10,7 @@ const taskDefinitionSchema = z.object({
 
 export const createWorkflowBodySchema = z.object({
   name: z.string().min(1),
-  tasks: z.array(taskDefinitionSchema).min(1),
+  tasks: z.array(taskDefinitionSchema).min(1).max(MAX_TASKS_PER_WORKFLOW),
 });
 
 export type CreateWorkflowBody = z.infer<typeof createWorkflowBodySchema>;

@@ -33,6 +33,7 @@ services:
     environment:
       DATABASE_URL: postgres://ferry:ferry@postgres:5432/ferry
       PORT: 3000
+      API_TOKEN: ${API_TOKEN:-ferry-local}
     ports:
       - "3000:3000"
     depends_on:

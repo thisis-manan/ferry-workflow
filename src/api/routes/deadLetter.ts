@@ -1,11 +1,23 @@
 import { Router } from "express";
+import { DEAD_LETTER_PAGE_MAX, DEAD_LETTER_PAGE_SIZE } from "../../core/states.js";
 import { listDeadTasks, retryDeadTask } from "../../db/queries/tasks.js";
 
 export const deadLetterRouter = Router();
 
-deadLetterRouter.get("/", async (_req, res, next) => {
+deadLetterRouter.get("/", async (req, res, next) => {
+  const limit = req.query.limit === undefined ? DEAD_LETTER_PAGE_SIZE : Number(req.query.limit);
+  const offset = req.query.offset === undefined ? 0 : Number(req.query.offset);
+  if (!Number.isInteger(limit) || limit < 1 || limit > DEAD_LETTER_PAGE_MAX) {
+    res.status(400).json({ error: "invalid_limit" });
+    return;
+  }
+  if (!Number.isInteger(offset) || offset < 0) {
+    res.status(400).json({ error: "invalid_offset" });
+    return;
+  }
+
   try {
-    res.json({ tasks: await listDeadTasks() });
+    res.json({ tasks: await listDeadTasks(limit, offset), limit, offset });
   } catch (err) {
     next(err);
   }

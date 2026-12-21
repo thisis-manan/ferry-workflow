@@ -34,7 +34,7 @@ Short record of choices already in the code. Known gaps are in [REVIEW.md](REVIE
 
 ### 006: Retries use full jitter, then dead-letter as a status
 
-- **Decision:** Backoff is uniform between 0 and `min(60s, 500ms * 2^(attempt-1))`. When `attempts` reaches `max_attempts` (default 3), the task becomes `failed`. There is no dead-letter table. `GET /dead-letter` lists `failed` tasks. A manual retry sets `max_attempts = attempts + 3` and does not reset `attempts`.
+- **Decision:** Backoff is uniform between 0 and `min(60s, 500ms * 2^(attempt-1))`. When `attempts` reaches `max_attempts` (default 3), the task becomes `failed`. There is no dead-letter table. `GET /dead-letter` lists `failed` tasks, 50 per page by default. A manual retry sets `max_attempts = attempts + 3` and does not reset `attempts`.
 - **Alternatives:** Equal jitter or decorrelated jitter. A separate dead-letter table. Resetting `attempts` to 0 on retry.
 - **Why:** Full jitter spreads retries after a shared outage. `task_attempts` is unique on `(task_id, attempt)`, so the attempt counter cannot go backwards.
 
@@ -49,3 +49,9 @@ Short record of choices already in the code. Known gaps are in [REVIEW.md](REVIE
 - **Decision:** API, worker, and reaper are separate processes and share `src/db/queries`. Compose can run many workers. One reaper is enough.
 - **Alternatives:** Claim logic inside the API process. A leader election for the reaper.
 - **Why:** Workers scale by adding processes. The API does not need to be up for tasks to finish. Requeue of an expired lease is safe to repeat.
+
+### 009: One bearer token for the API
+
+- **Decision:** Admin routes require `Authorization: Bearer $API_TOKEN`. `GET /health` does not. A workflow may contain at most 100 tasks. Dead-letter listing is paged.
+- **Alternatives:** No auth. Reverse-proxy-only auth. Per-user accounts.
+- **Why:** The process should not start as an open admin port. One shared secret is enough until Ferry is embedded in another program.

@@ -11,6 +11,9 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     // One file at a time: every suite shares ferry_test and truncates it.
     fileParallelism: false,
-    env: { DATABASE_URL: process.env.TEST_DATABASE_URL ?? "" },
+    env: {
+      DATABASE_URL: process.env.TEST_DATABASE_URL ?? "",
+      API_TOKEN: process.env.API_TOKEN || "test-token",
+    },
   },
 });

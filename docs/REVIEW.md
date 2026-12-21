@@ -12,13 +12,13 @@ The scheduler is the solid part.
 - `completeTask`, `failTask`, and `extendLease` all require `status = 'running'`, the same `locked_by`, and the same `attempts`. A worker that lost the lease cannot mark the task done.
 - A failure either sets `run_at` forward with full-jitter backoff or sets the task to `failed` when `attempts` reaches `max_attempts`.
 - The reaper sets an expired lease back to `pending`, or to `failed` when the attempts are used up, and records the attempt as `expired`.
-- Creating a workflow rejects duplicate keys, self-loops, unknown dependencies, and cycles. A failed parent fails its pending descendants inside `refreshWorkflowStatus`, in the same transaction as the task write that caused it.
+- Creating a workflow rejects duplicate keys, self-loops, unknown dependencies, cycles, and more than 100 tasks. A failed parent fails its pending descendants inside `refreshWorkflowStatus`, in the same transaction as the task write that caused it.
 - A lost lease aborts the handler. That worker does not call `completeTask` or `failTask`, and it does not claim another task until the handler settles. A heartbeat query that throws is the same path.
 - A timeout aborts the handler and fails the attempt only after the handler settles. If the handler returns after the deadline, the attempt is still failed.
 - `SIGINT` and `SIGTERM` stop new claims, abort the current handler, and release the lease when this worker still owns the attempt (`outcome = 'released'`). A handler that ignores abort and returns is still released, not completed.
 - `send-email` rejects when `ctx.signal` is already aborted.
 - An unknown handler name fails the attempt. It does not run as `echo`.
-- `POST /dead-letter/:id/retry` rejects with `parent_not_done` when a parent is not `done` and is not part of the same retry.
+- Admin routes require `Authorization: Bearer $API_TOKEN`. `GET /health` does not. `GET /dead-letter` pages with `limit` (default 50, max 100) and `offset`. `POST /dead-letter/:id/retry` rejects with `parent_not_done` when a parent is not `done` and is not part of the same retry.
 - Completing a task writes one `task_effects` row in the same transaction as `status = 'done'`, fenced by `locked_by` and `attempts`. The key is `workflowId:taskKey`. A fence miss writes nothing. A conflicting insert rolls the completion back.
 - `send-email` and `chaos-email` return the email. `completeTask` inserts `sent_emails` in that same transaction. Handlers do not write the row themselves.
 - Claim, completion, failure, and expiry record `task_attempts` in the same statement as the task update.
@@ -33,9 +33,9 @@ The worker waits for the handler promise and will not complete a row it no longe
 
 A crash after the handler returns and before `completeTask` runs the handler again. The effect row is what stays unique. A handler that calls an external API still needs its own idempotency for that call.
 
-### The API is an open admin port
+### The API is a shared admin token
 
-There is no authentication. Anyone who can reach it can create workflows, read task state, list failures, and retry them. The handler map is fixed in the worker, and it includes `fail`, `sleep`, and `chaos-email`. There is no cap on how many tasks one workflow may contain. `GET /dead-letter` returns every failed task.
+`API_TOKEN` is one bearer secret for every admin route. There are no users, roles, or per-request audit. `GET /health` is open. The handler map is fixed in the worker, and it includes `fail`, `sleep`, and `chaos-email`.
 
 ### A database error exits the process
 
@@ -53,8 +53,7 @@ Dead letter is `task.status = 'failed'` plus the two routes. There is no separat
 
 ## Possible improvements
 
-1. Put authentication in front of the API before it is reachable off localhost. Cap tasks per workflow and paginate the dead-letter list.
-2. Keep the worker and reaper alive across a failed query, and wake the reaper sleep on `SIGTERM`.
-3. Let the application register handlers, and accept a start time on create.
+1. Keep the worker and reaper alive across a failed query, and wake the reaper sleep on `SIGTERM`.
+2. Let the application register handlers, and accept a start time on create.
 
 After that, the stretch list is still open: task priorities, OpenTelemetry, Prometheus metrics, and autoscaling workers on queue depth. None of those fix the limitations above.

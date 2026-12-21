@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { createApp } from "../../src/api/app.js";
 import { pool } from "../../src/db/pool.js";
 import { claimTask, failTask } from "../../src/db/queries/tasks.js";
+import { authHeaders } from "../helpers/api.js";
 import { resetDatabase } from "../helpers/db.js";
 
 let server: Server;
@@ -41,7 +42,7 @@ async function exhaust(taskKey: string): Promise<void> {
 test("GET /dead-letter lists failed tasks and retry puts them back", async () => {
   const created = await fetch(`${baseUrl}/workflows`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: authHeaders(true),
     body: JSON.stringify({
       name: "blocked",
       tasks: [
@@ -54,7 +55,7 @@ test("GET /dead-letter lists failed tasks and retry puts them back", async () =>
 
   await exhaust("A");
 
-  const listed = await fetch(`${baseUrl}/dead-letter`);
+  const listed = await fetch(`${baseUrl}/dead-letter`, { headers: authHeaders() });
   expect(listed.status).toBe(200);
   const body = (await listed.json()) as {
     tasks: { id: number; key: string; lastError: string | null }[];
@@ -63,7 +64,10 @@ test("GET /dead-letter lists failed tasks and retry puts them back", async () =>
   expect(body.tasks.find((task) => task.key === "A")?.lastError).toBe("fail handler");
 
   const parent = body.tasks.find((task) => task.key === "A");
-  const retried = await fetch(`${baseUrl}/dead-letter/${parent?.id}/retry`, { method: "POST" });
+  const retried = await fetch(`${baseUrl}/dead-letter/${parent?.id}/retry`, {
+    method: "POST",
+    headers: authHeaders(),
+  });
   expect(retried.status).toBe(200);
 
   const tasks = await pool.query<{ key: string; status: string; attempts: number }>(
@@ -85,7 +89,7 @@ test("GET /dead-letter lists failed tasks and retry puts them back", async () =>
 test("retrying a failed child of a failed parent is rejected", async () => {
   const created = await fetch(`${baseUrl}/workflows`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: authHeaders(true),
     body: JSON.stringify({
       name: "blocked",
       tasks: [
@@ -97,10 +101,13 @@ test("retrying a failed child of a failed parent is rejected", async () => {
   const { id: workflowId } = (await created.json()) as { id: number };
   await exhaust("A");
 
-  const listed = await fetch(`${baseUrl}/dead-letter`);
+  const listed = await fetch(`${baseUrl}/dead-letter`, { headers: authHeaders() });
   const body = (await listed.json()) as { tasks: { id: number; key: string }[] };
   const child = body.tasks.find((task) => task.key === "B");
-  const retried = await fetch(`${baseUrl}/dead-letter/${child?.id}/retry`, { method: "POST" });
+  const retried = await fetch(`${baseUrl}/dead-letter/${child?.id}/retry`, {
+    method: "POST",
+    headers: authHeaders(),
+  });
   expect(retried.status).toBe(409);
   expect(await retried.json()).toEqual({ error: "parent_not_done" });
 
@@ -115,12 +122,15 @@ test("retrying a failed child of a failed parent is rejected", async () => {
 });
 
 test("retrying a missing or live task is rejected", async () => {
-  const missing = await fetch(`${baseUrl}/dead-letter/99999/retry`, { method: "POST" });
+  const missing = await fetch(`${baseUrl}/dead-letter/99999/retry`, {
+    method: "POST",
+    headers: authHeaders(),
+  });
   expect(missing.status).toBe(404);
 
   const created = await fetch(`${baseUrl}/workflows`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: authHeaders(true),
     body: JSON.stringify({ name: "live", tasks: [{ name: "echo" }] }),
   });
   const { id } = (await created.json()) as { id: number };
@@ -128,6 +138,34 @@ test("retrying a missing or live task is rejected", async () => {
     `SELECT id FROM task WHERE workflow_id = $1`,
     [id],
   );
-  const live = await fetch(`${baseUrl}/dead-letter/${task.rows[0]?.id}/retry`, { method: "POST" });
+  const live = await fetch(`${baseUrl}/dead-letter/${task.rows[0]?.id}/retry`, {
+    method: "POST",
+    headers: authHeaders(),
+  });
   expect(live.status).toBe(409);
+});
+
+test("GET /dead-letter pages failed tasks", async () => {
+  for (const name of ["one", "two", "three"]) {
+    const created = await fetch(`${baseUrl}/workflows`, {
+      method: "POST",
+      headers: authHeaders(true),
+      body: JSON.stringify({ name, tasks: [{ name: "fail" }] }),
+    });
+    expect(created.status).toBe(201);
+  }
+  await pool.query(`UPDATE task SET status = 'failed'`);
+
+  const first = await fetch(`${baseUrl}/dead-letter?limit=2`, { headers: authHeaders() });
+  expect(first.status).toBe(200);
+  const page = (await first.json()) as { tasks: { key: string }[]; limit: number; offset: number };
+  expect(page).toMatchObject({ limit: 2, offset: 0 });
+  expect(page.tasks).toHaveLength(2);
+
+  const second = await fetch(`${baseUrl}/dead-letter?limit=2&offset=2`, { headers: authHeaders() });
+  const rest = (await second.json()) as { tasks: { key: string }[] };
+  expect(rest.tasks).toHaveLength(1);
+
+  const bad = await fetch(`${baseUrl}/dead-letter?limit=0`, { headers: authHeaders() });
+  expect(bad.status).toBe(400);
 });

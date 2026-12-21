@@ -20,5 +20,5 @@ We aim to acknowledge within a few days. Ferry is a portfolio / research codebas
 
 ## Scope notes
 
-- No authentication on the HTTP API today; do not expose Ferry to the public internet without a reverse proxy and auth in front.
-- `DATABASE_URL` and `.env` must never be committed.
+- Admin routes require `API_TOKEN`. `GET /health` is unauthenticated. Do not expose Ferry to the public internet without TLS and a secret that is not the example value.
+- `DATABASE_URL`, `API_TOKEN`, and `.env` must never be committed.

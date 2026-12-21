@@ -19,7 +19,7 @@ pnpm install
 pnpm db:up        # Postgres on localhost:5433 (+ ferry_test)
 pnpm migrate
 pnpm migrate:test
-pnpm dev:api      # http://localhost:3000 — GET /health
+pnpm dev:api      # http://localhost:3000 — GET /health (no token)
 pnpm test
 ```
 
@@ -41,9 +41,10 @@ curl -s http://localhost:3000/health
 
 ## Features
 
-- Workflow DAG (create via API, cycle detection)
+- Workflow DAG (create via API, cycle detection, 100-task cap)
 - Task claim with `SKIP LOCKED`, leases, heartbeats, reaper
-- Retries with jittered backoff; dead-letter list and manual retry
+- Retries with jittered backoff; paged dead-letter list and manual retry
+- Bearer token on admin routes (`API_TOKEN`)
 - Task attempt history; per-task timeouts
 - Idempotency recorded with completion; demo email effect
 - Docker Compose (API, workers, reaper, Postgres)
