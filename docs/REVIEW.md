@@ -42,9 +42,9 @@ A crash after the handler returns and before `completeTask` runs the handler aga
 
 There is no cancel, pause, or priority. Primary keys are `bigserial`, and the API turns them into JavaScript numbers, which stop being exact past 2^53.
 
-### Nothing has measured throughput
+### Throughput is a local echo run, and chaos still hides dead letter
 
-`scripts/bench.ts` is a stub. There are no numbers for tasks per second, finished workflows under crashes, or duplicate side effects. `scripts/chaos.ts` raises `max_attempts`, so a killed worker is unlikely to exhaust retries. It has shown retries after real kills. It has not shown the dead-letter path under kills.
+`pnpm bench` creates 2000 one-task `echo` workflows and runs them with 1, 4, and 8 worker processes. On this machine (darwin arm64, 10 CPUs, Postgres in Docker on localhost) one run measured 245.7, 491.4, and 565.0 tasks/sec. Those numbers include worker process start. They are not a crash test. `scripts/chaos.ts` raises `max_attempts`, so a killed worker is unlikely to exhaust retries. It has shown retries after real kills. It has not shown the dead-letter path under kills.
 
 Dead letter is `task.status = 'failed'` plus the two routes. There is no separate table. A manual retry does not reset `attempts`. It sets `max_attempts = attempts + 3` so `UNIQUE (task_id, attempt)` still holds.
 
