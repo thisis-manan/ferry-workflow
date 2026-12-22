@@ -1,5 +1,7 @@
 // Creates workflows with a side effect, runs workers and a reaper, and kills
-// workers at random. The seed is printed so a failing run can be repeated.
+// workers at random. Default max_attempts stays in place so some tasks can
+// exhaust retries and land in dead letter. The seed is printed so a failing
+// run can be repeated.
 import { spawn, type ChildProcess } from "node:child_process";
 import { readdirSync } from "node:fs";
 import path from "node:path";
@@ -104,7 +106,7 @@ async function remaining(ids: number[]): Promise<number> {
   const { rows } = await pool.query<{ count: string }>(
     `SELECT count(*)::text AS count
      FROM workflows
-     WHERE id = ANY($1::bigint[]) AND status <> 'done'`,
+     WHERE id = ANY($1::bigint[]) AND status NOT IN ('done', 'failed')`,
     [ids],
   );
   return Number(rows[0]?.count ?? 0);
@@ -137,25 +139,76 @@ async function report(ids: number[], keys: string[]): Promise<boolean> {
      WHERE idempotency_key = ANY($1::text[])`,
     [keys],
   );
+  const dead = await pool.query<{ count: string }>(
+    `SELECT count(*)::text AS count
+     FROM task
+     WHERE workflow_id = ANY($1::bigint[])
+       AND status = 'failed'
+       AND attempts >= max_attempts`,
+    [ids],
+  );
+  const retried = await pool.query<{ count: string }>(
+    `SELECT count(*)::text AS count
+     FROM task
+     WHERE workflow_id = ANY($1::bigint[])
+       AND status = 'done'
+       AND attempts > 1`,
+    [ids],
+  );
+  const failedWithEmail = await pool.query<{ count: string }>(
+    `SELECT count(*)::text AS count
+     FROM task t
+     JOIN sent_emails e ON e.idempotency_key = t.workflow_id::text || ':' || t.key
+     WHERE t.workflow_id = ANY($1::bigint[]) AND t.status = 'failed'`,
+    [ids],
+  );
+  const unfinished = await pool.query<{ count: string }>(
+    `SELECT count(*)::text AS count
+     FROM workflows
+     WHERE id = ANY($1::bigint[]) AND status NOT IN ('done', 'failed')`,
+    [ids],
+  );
 
   const done = Number(workflows.rows.find((row) => row.status === "done")?.count ?? 0);
+  const failed = Number(workflows.rows.find((row) => row.status === "failed")?.count ?? 0);
   const emailCount = Number(emails.rows[0]?.count ?? 0);
   const stuck = Number(running.rows[0]?.count ?? 0);
   const tooManyAttempts = Number(overMax.rows[0]?.count ?? 0);
-  const duplicates = Math.max(0, emailCount - keys.length);
-  const missing = Math.max(0, keys.length - emailCount);
+  const deadCount = Number(dead.rows[0]?.count ?? 0);
+  const retriedDone = Number(retried.rows[0]?.count ?? 0);
+  const failedEmails = Number(failedWithEmail.rows[0]?.count ?? 0);
+  const open = Number(unfinished.rows[0]?.count ?? 0);
+  const duplicates = Math.max(0, emailCount - done);
+  const missing = Math.max(0, done - emailCount);
 
   console.log(`seed ${seed}`);
   console.log(`kills ${kills}`);
   console.log(`workflows done ${done}/${ids.length}`);
+  console.log(`workflows failed ${failed}/${ids.length}`);
   for (const row of workflows.rows) {
-    if (row.status !== "done") console.log(`workflows ${row.status} ${row.count}`);
+    if (row.status !== "done" && row.status !== "failed") {
+      console.log(`workflows ${row.status} ${row.count}`);
+    }
   }
   console.log(`side effects ${emailCount} (missing ${missing}, duplicate ${duplicates})`);
+  console.log(`dead letter ${deadCount}`);
+  console.log(`retried then done ${retriedDone}`);
+  console.log(`failed with email ${failedEmails}`);
   console.log(`stuck running ${stuck}`);
   console.log(`attempts over max ${tooManyAttempts}`);
+  console.log(`unfinished ${open}`);
 
-  const ok = done === ids.length && missing === 0 && duplicates === 0 && stuck === 0 && tooManyAttempts === 0;
+  const ok =
+    open === 0 &&
+    done > 0 &&
+    failed > 0 &&
+    deadCount === failed &&
+    retriedDone > 0 &&
+    missing === 0 &&
+    duplicates === 0 &&
+    failedEmails === 0 &&
+    stuck === 0 &&
+    tooManyAttempts === 0;
   console.log(ok ? "PASS" : "FAIL");
   return ok;
 }
@@ -173,11 +226,6 @@ async function main(): Promise<void> {
     ids.push(created.id);
     keys.push(`${created.id}:mail`);
   }
-
-  await pool.query(
-    `UPDATE task SET max_attempts = 30 WHERE workflow_id = ANY($1::bigint[])`,
-    [ids],
-  );
 
   startProcess("src/reaper/index.ts", {
     ...process.env,
