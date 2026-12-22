@@ -56,3 +56,9 @@ test("GET /workflows/:id returns 404 for unknown id", async () => {
   const res = await fetch(`${baseUrl}/workflows/99999`, { headers: authHeaders() });
   expect(res.status).toBe(404);
 });
+
+test("GET /workflows/:id returns 400 for a non-numeric id", async () => {
+  const res = await fetch(`${baseUrl}/workflows/abc`, { headers: authHeaders() });
+  expect(res.status).toBe(400);
+  expect(await res.json()).toEqual({ error: "invalid_id" });
+});

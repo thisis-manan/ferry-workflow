@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import {
   EffectConflictError,
   idempotencyKey,
@@ -6,6 +6,7 @@ import {
   type TaskEffect,
 } from "../../src/db/queries/effects.js";
 import { createWorkflow } from "../../src/db/queries/workflows.js";
+import * as taskQueries from "../../src/db/queries/tasks.js";
 import { claimTask, completeTask, failTask, requeueExpired } from "../../src/db/queries/tasks.js";
 import { pool } from "../../src/db/pool.js";
 import { getHandler, registerHandler } from "../../src/worker/handlers.js";
@@ -19,6 +20,7 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await resetDatabase();
 });
 
@@ -510,4 +512,26 @@ test("runAt delays a claim until that time", async () => {
   const claimed = await claimTask("worker-1", 30);
   expect(claimed?.key).toBe("soon");
   expect(await claimTask("worker-2", 30)).toBeNull();
+});
+
+test("a failed completeTask leaves the task running", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const { id } = await createWorkflow({
+    name: "complete-down",
+    tasks: [{ name: "echo" }],
+  });
+  vi.spyOn(taskQueries, "completeTask").mockRejectedValueOnce(new Error("db down"));
+
+  await runWorkerLoop({
+    workerId: "worker-1",
+    exitWhenIdle: true,
+    maxTasks: 1,
+    leaseSeconds: 30,
+  });
+
+  const row = await pool.query<{ status: string }>(
+    `SELECT status FROM task WHERE workflow_id = $1`,
+    [id],
+  );
+  expect(row.rows[0]?.status).toBe("running");
 });

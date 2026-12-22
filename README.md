@@ -20,6 +20,8 @@ pnpm db:up        # Postgres on localhost:5433 (+ ferry_test)
 pnpm migrate
 pnpm migrate:test
 pnpm dev:api      # http://localhost:3000 — GET /health (no token)
+pnpm dev:worker   # second terminal
+pnpm dev:reaper   # third terminal
 pnpm test
 ```
 

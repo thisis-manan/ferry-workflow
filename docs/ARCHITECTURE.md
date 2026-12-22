@@ -16,7 +16,7 @@ Clients ──▶ API ──▶ PostgreSQL
                     ▲
      Worker 1..N ───┤  FOR UPDATE SKIP LOCKED
                     │
-              Reaper├── extends heartbeats / expires leases
+              Reaper├── expires leases
 ```
 
 ## Claim path (why it scales read/write)

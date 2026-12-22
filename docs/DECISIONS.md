@@ -58,7 +58,7 @@ Short record of choices already in the code. Known gaps are in [REVIEW.md](REVIE
 
 ### 010: A failed query does not exit the worker or reaper
 
-- **Decision:** `claimTask` and `requeueExpired` errors are logged and the loop polls again. `failTask` and `releaseLease` errors after the handler settles are logged and that worker keeps claiming. `SIGINT` / `SIGTERM` abort the reaper sleep. Both processes call `pool.end()` when the loop ends.
+- **Decision:** `claimTask` and `requeueExpired` errors are logged and the loop polls again. `completeTask`, `failTask`, and `releaseLease` errors after the handler settles are logged and that worker keeps claiming. A failed `completeTask` does not call `failTask`; the lease stays until the reaper requeues it. `SIGINT` / `SIGTERM` abort the reaper sleep. Both processes call `pool.end()` when the loop ends.
 - **Alternatives:** Let the query rejection crash the process and rely on a supervisor to restart it. Leave the reaper blocked in `setTimeout` until `REAPER_POLL_MS` elapses.
 - **Why:** A Postgres blip should not drop a worker that can claim on the next poll. Shutdown should not sit through the rest of the reaper interval. The row stays leased until it expires, and the reaper can requeue it.
 

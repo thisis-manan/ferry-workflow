@@ -32,13 +32,19 @@ workflowsRouter.post("/", async (req, res, next) => {
 });
 
 workflowsRouter.get("/:id", async (req, res, next) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) {
+    res.status(400).json({ error: "invalid_id" });
+    return;
+  }
+
   try {
-    const workflow = await getWorkflowById(req.params.id);
+    const workflow = await getWorkflowById(String(id));
     if (!workflow) {
       res.status(404).json({ error: "not_found" });
       return;
     }
-    const tasks = await getTasksByWorkflowId(req.params.id);
+    const tasks = await getTasksByWorkflowId(String(id));
     res.json({ workflow, tasks });
   } catch (err) {
     next(err);
