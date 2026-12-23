@@ -5,6 +5,7 @@ export const WORKFLOW_STATUSES = ["pending", "running", "done", "failed"] as con
 export type WorkflowStatus = (typeof WORKFLOW_STATUSES)[number];
 
 export const MAX_ATTEMPTS = 3;
+export const MAX_TASK_ATTEMPTS = 50;
 export const MAX_TASKS_PER_WORKFLOW = 100;
 export const MAX_TASK_INPUT_BYTES = 64 * 1024;
 export const JSON_BODY_LIMIT = "8mb";

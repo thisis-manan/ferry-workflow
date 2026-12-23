@@ -50,7 +50,7 @@ A handler that ignores `AbortSignal` can still overlap the worker that reclaims 
 
 A failed claim, completion write, or requeue is logged and that process keeps polling. `SIGINT` and `SIGTERM` stop both loops. The reaper sleep ends on that signal instead of waiting out `REAPER_POLL_MS`.
 
-Create accepts an optional `runAt`. A task `runAt` overrides it. The worker resolves a task name with `getHandler`. `registerHandler` adds a name before the claim loop starts. An embedding program imports `registerHandler`, `getHandler`, and `runWorkerLoop` from `src/worker/embed.ts`, not from `src/worker/index.ts`.
+Create accepts an optional `runAt`. A task `runAt` overrides it. Create also accepts optional task `maxAttempts` (1 to 50); omitted uses 3. `GET /workflows/:id` and `GET /tasks/:id` return `max_attempts`. The worker resolves a task name with `getHandler`. `registerHandler` adds a name before the claim loop starts. An embedding program imports `registerHandler`, `getHandler`, and `runWorkerLoop` from `src/worker/embed.ts`, not from `src/worker/index.ts`.
 
 ## Lease and task timeout
 

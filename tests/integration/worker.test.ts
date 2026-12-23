@@ -95,6 +95,36 @@ test("a failing task is retried then marked failed", async () => {
   expect(workflow.rows[0]?.status).toBe("failed");
 });
 
+test("a task fails until attempts reach maxAttempts", async () => {
+  const { id } = await createWorkflow({
+    name: "budget",
+    tasks: [{ name: "fail", maxAttempts: 8 }],
+  });
+
+  for (let attempt = 1; attempt <= 8; attempt += 1) {
+    const task = await claimTask("worker-1", 30);
+    expect(task?.attempts).toBe(attempt);
+    await failTask(task!.id, "worker-1", task!.attempts);
+    const row = await pool.query<{ status: string; attempts: number; max_attempts: number }>(
+      `SELECT status, attempts, max_attempts FROM task WHERE workflow_id = $1`,
+      [id],
+    );
+    expect(row.rows[0]?.max_attempts).toBe(8);
+    if (attempt < 8) {
+      expect(row.rows[0]).toMatchObject({ status: "pending", attempts: attempt });
+      await pool.query(`UPDATE task SET run_at = now() WHERE workflow_id = $1`, [id]);
+    } else {
+      expect(row.rows[0]).toMatchObject({ status: "failed", attempts: 8 });
+    }
+  }
+
+  const workflow = await pool.query<{ status: string }>(
+    `SELECT status FROM workflows WHERE id = $1`,
+    [id],
+  );
+  expect(workflow.rows[0]?.status).toBe("failed");
+});
+
 test("the reaper returns an expired lease to the queue", async () => {
   await createWorkflow({
     name: "crash",

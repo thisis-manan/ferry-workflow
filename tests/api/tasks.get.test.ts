@@ -35,7 +35,7 @@ test("GET /tasks/:id returns the task including input", async () => {
     headers: authHeaders(true),
     body: JSON.stringify({
       name: "demo",
-      tasks: [{ key: "deliver", name: "echo", input: { eventId: "evt_1" } }],
+      tasks: [{ key: "deliver", name: "echo", input: { eventId: "evt_1" }, maxAttempts: 8 }],
     }),
   });
   const { id: workflowId } = (await post.json()) as { id: number };
@@ -54,6 +54,7 @@ test("GET /tasks/:id returns the task including input", async () => {
     name: "echo",
     status: "pending",
     attempts: 0,
+    max_attempts: 8,
     input: { eventId: "evt_1" },
   });
 });
@@ -72,7 +73,7 @@ test("GET /tasks/:id returns omitted input as {}", async () => {
 
   const res = await fetch(`${baseUrl}/tasks/${stored.rows[0]?.id}`, { headers: authHeaders() });
   expect(res.status).toBe(200);
-  expect(await res.json()).toMatchObject({ input: {} });
+  expect(await res.json()).toMatchObject({ input: {}, max_attempts: 3 });
 });
 
 test("GET /tasks/:id returns 404 for unknown id", async () => {

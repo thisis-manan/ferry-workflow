@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_TASK_INPUT_BYTES, MAX_TASKS_PER_WORKFLOW } from "./states.js";
+import { MAX_TASK_ATTEMPTS, MAX_TASK_INPUT_BYTES, MAX_TASKS_PER_WORKFLOW } from "./states.js";
 
 const runAtSchema = z.iso.datetime({ offset: true });
 
@@ -21,6 +21,7 @@ const taskDefinitionSchema = z.object({
   timeoutMs: z.number().int().positive().max(86_400_000).optional(),
   runAt: runAtSchema.optional(),
   input: taskInputSchema.optional(),
+  maxAttempts: z.number().int().min(1).max(MAX_TASK_ATTEMPTS).optional(),
 });
 
 export const createWorkflowBodySchema = z.object({

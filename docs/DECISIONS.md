@@ -34,7 +34,7 @@ Short record of choices already in the code. Known gaps are in [REVIEW.md](REVIE
 
 ### 006: Retries use full jitter, then dead-letter as a status
 
-- **Decision:** Backoff is uniform between 0 and `min(60s, 500ms * 2^(attempt-1))`. When `attempts` reaches `max_attempts` (default 3), the task becomes `failed`. There is no dead-letter table. `GET /dead-letter` lists `failed` tasks, 50 per page by default. A manual retry sets `max_attempts = attempts + 3` and does not reset `attempts`.
+- **Decision:** Backoff is uniform between 0 and `min(60s, 500ms * 2^(attempt-1))`. When `attempts` reaches `max_attempts` (default 3), the task becomes `failed`. There is no dead-letter table. `GET /dead-letter` lists `failed` tasks, 50 per page by default. A manual retry of a task that used up its budget sets `max_attempts = attempts + 3` and does not reset `attempts`. That grant stays three more attempts even when create set a different `maxAttempts`. A descendant that failed only because its parent failed keeps its `max_attempts`.
 - **Alternatives:** Equal jitter or decorrelated jitter. A separate dead-letter table. Resetting `attempts` to 0 on retry.
 - **Why:** Full jitter spreads retries after a shared outage. `task_attempts` is unique on `(task_id, attempt)`, so the attempt counter cannot go backwards.
 
@@ -85,3 +85,9 @@ Short record of choices already in the code. Known gaps are in [REVIEW.md](REVIE
 - **Decision:** Embedding programs import `registerHandler`, `getHandler`, `runWorkerLoop`, handler types, and `pool` from `src/worker/embed.ts` (`ferry/worker` after build). `src/worker/index.ts` remains the default process entry and still starts the loop on import. Built-in handlers stay registered when the embed module loads.
 - **Alternatives:** Import `worker/index.ts` and hope it does not claim. A second package for the library surface.
 - **Why:** EventRelay needs its own worker process with its own handlers. Starting the default loop on import would claim tasks before those handlers were registered.
+
+### 015: Create can set the retry budget
+
+- **Decision:** Create accepts optional `maxAttempts` on each task: an integer from 1 to 50. Omitted uses 3. `GET /workflows/:id` and `GET /tasks/:id` return `max_attempts`. Dead-letter retry of a task that used up its budget still sets `max_attempts = attempts + 3` and does not reset `attempts`. A descendant that failed only because its parent failed keeps the `max_attempts` it was created with. There is no separate grant column.
+- **Alternatives:** A workflow-level budget only. Resetting `attempts` on retry. Applying `attempts + 3` to every retried descendant, including one that never ran.
+- **Why:** Some tasks need more than three tries. `task_attempts` stays unique on `(task_id, attempt)`, so the attempt counter cannot go backwards. A never-run child still has its create budget; rewriting that budget to 3 would discard `maxAttempts`.

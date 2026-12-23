@@ -12,8 +12,8 @@ The scheduler is the solid part.
 - `completeTask`, `failTask`, and `extendLease` all require `status = 'running'`, the same `locked_by`, and the same `attempts`. A worker that lost the lease cannot mark the task done.
 - A failure either sets `run_at` forward with full-jitter backoff or sets the task to `failed` when `attempts` reaches `max_attempts`.
 - The reaper sets an expired lease back to `pending`, or to `failed` when the attempts are used up, and records the attempt as `expired`.
-- Creating a workflow rejects duplicate keys, self-loops, unknown dependencies, cycles, and more than 100 tasks. An optional `runAt` (ISO-8601 with an offset) is stored as `run_at`. A task `runAt` overrides the workflow time. Omitted means `now()`. Optional task `input` must be a JSON object of at most 64 KiB; omitted stores `{}`. A failed parent fails its pending descendants inside `refreshWorkflowStatus`, in the same transaction as the task write that caused it.
-- `GET /workflows/:id` returns workflow and task status without `input`. `GET /tasks/:id` returns one task including `input`. The worker passes `key`, `input`, and `attempts` to the handler.
+- Creating a workflow rejects duplicate keys, self-loops, unknown dependencies, cycles, and more than 100 tasks. An optional `runAt` (ISO-8601 with an offset) is stored as `run_at`. A task `runAt` overrides the workflow time. Omitted means `now()`. Optional task `input` must be a JSON object of at most 64 KiB; omitted stores `{}`. Optional task `maxAttempts` is an integer from 1 to 50; omitted stores 3. A failed parent fails its pending descendants inside `refreshWorkflowStatus`, in the same transaction as the task write that caused it.
+- `GET /workflows/:id` returns workflow and task status, including `max_attempts`, without `input`. `GET /tasks/:id` returns one task including `input` and `max_attempts`. The worker passes `key`, `input`, and `attempts` to the handler.
 - A lost lease aborts the handler. That worker does not call `completeTask` or `failTask`, and it does not claim another task until the handler settles. A heartbeat query that throws is the same path.
 - While a handler runs, the heartbeat extends `locked_until`. Set the lease greater than the longest task `timeoutMs`, or rely on that heartbeat so a handler still inside `timeoutMs` is not reclaimed when the original lease would have expired. The default worker reads `LEASE_SECONDS`. `runWorkerLoop` uses the `leaseSeconds` option.
 - A timeout aborts the handler and fails the attempt only after the handler settles. If the handler returns after the deadline, the attempt is still failed.
@@ -51,7 +51,7 @@ There is no cancel, pause, or priority. Primary keys are `bigserial`, and the AP
 
 `pnpm chaos` leaves `max_attempts` at the default of 3, kills workers, and treats `done` and `failed` as terminal. A passing run requires at least one workflow that retried and finished, and at least one task in dead letter with no email row. Four local runs passed, including seeds 1, 2, and 42.
 
-Dead letter is `task.status = 'failed'` plus the two routes. There is no separate table. A manual retry does not reset `attempts`. It sets `max_attempts = attempts + 3` so `UNIQUE (task_id, attempt)` still holds.
+Dead letter is `task.status = 'failed'` plus the two routes. There is no separate table. A manual retry does not reset `attempts`. A task that used up its budget gets `max_attempts = attempts + 3` so `UNIQUE (task_id, attempt)` still holds. Create may set a different `maxAttempts`; that exhausted task still gets three more attempts. A descendant that failed only because its parent failed keeps its `max_attempts`.
 
 ## Possible improvements
 

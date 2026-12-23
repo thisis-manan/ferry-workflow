@@ -395,7 +395,10 @@ export async function retryDeadTask(
              run_at = now(),
              locked_by = NULL,
              locked_until = NULL,
-             max_attempts = attempts + $2
+             max_attempts = CASE
+               WHEN attempts >= max_attempts THEN attempts + $2
+               ELSE max_attempts
+             END
          WHERE id IN (SELECT id FROM downstream)
          RETURNING id, workflow_id
        ),

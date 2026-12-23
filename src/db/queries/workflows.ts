@@ -1,5 +1,5 @@
 import { InvalidWorkflowError, normalizeTasks, validateTasks } from "../../core/dag.js";
-import { DEFAULT_TIMEOUT_MS } from "../../core/states.js";
+import { DEFAULT_TIMEOUT_MS, MAX_ATTEMPTS } from "../../core/states.js";
 import type { CreateWorkflowBody } from "../../core/schemas.js";
 import { pool } from "../pool.js";
 
@@ -17,6 +17,7 @@ export type TaskRow = {
   name: string;
   status: string;
   attempts: number;
+  max_attempts: number;
   timeout_ms: number;
   depends_on: string[];
   run_at: Date;
@@ -52,6 +53,7 @@ export async function getTasksByWorkflowId(id: string): Promise<TaskRow[]> {
     name: string;
     status: string;
     attempts: number;
+    max_attempts: number;
     timeout_ms: number;
     depends_on: string[] | null;
     run_at: Date;
@@ -59,7 +61,7 @@ export async function getTasksByWorkflowId(id: string): Promise<TaskRow[]> {
     locked_until: Date | null;
     created_at: Date;
   }>(
-    `SELECT t.id, t.workflow_id, t.key, t.name, t.status, t.attempts, t.timeout_ms, t.run_at,
+    `SELECT t.id, t.workflow_id, t.key, t.name, t.status, t.attempts, t.max_attempts, t.timeout_ms, t.run_at,
             t.locked_by, t.locked_until, t.created_at,
             COALESCE(
               array_agg(parent.key ORDER BY parent.key) FILTER (WHERE parent.key IS NOT NULL),
@@ -81,6 +83,7 @@ export async function getTasksByWorkflowId(id: string): Promise<TaskRow[]> {
     name: row.name,
     status: row.status,
     attempts: row.attempts,
+    max_attempts: row.max_attempts,
     timeout_ms: row.timeout_ms,
     depends_on: row.depends_on ?? [],
     run_at: row.run_at,
@@ -100,6 +103,7 @@ export async function getTaskById(id: string): Promise<TaskDetailRow | undefined
     name: string;
     status: string;
     attempts: number;
+    max_attempts: number;
     timeout_ms: number;
     input: unknown;
     depends_on: string[] | null;
@@ -108,7 +112,7 @@ export async function getTaskById(id: string): Promise<TaskDetailRow | undefined
     locked_until: Date | null;
     created_at: Date;
   }>(
-    `SELECT t.id, t.workflow_id, t.key, t.name, t.status, t.attempts, t.timeout_ms, t.input, t.run_at,
+    `SELECT t.id, t.workflow_id, t.key, t.name, t.status, t.attempts, t.max_attempts, t.timeout_ms, t.input, t.run_at,
             t.locked_by, t.locked_until, t.created_at,
             COALESCE(
               array_agg(parent.key ORDER BY parent.key) FILTER (WHERE parent.key IS NOT NULL),
@@ -132,6 +136,7 @@ export async function getTaskById(id: string): Promise<TaskDetailRow | undefined
     name: row.name,
     status: row.status,
     attempts: row.attempts,
+    max_attempts: row.max_attempts,
     timeout_ms: row.timeout_ms,
     input: row.input,
     depends_on: row.depends_on ?? [],
@@ -163,8 +168,8 @@ export async function createWorkflow(input: CreateWorkflowBody): Promise<{ id: n
     const idByKey = new Map<string, string>();
     for (const task of tasks) {
       const inserted = await client.query<{ id: string }>(
-        `INSERT INTO task (workflow_id, key, name, timeout_ms, run_at, input)
-         VALUES ($1, $2, $3, $4, COALESCE($5::timestamptz, now()), $6::jsonb)
+        `INSERT INTO task (workflow_id, key, name, timeout_ms, run_at, input, max_attempts)
+         VALUES ($1, $2, $3, $4, COALESCE($5::timestamptz, now()), $6::jsonb, $7)
          RETURNING id`,
         [
           workflow.id,
@@ -173,6 +178,7 @@ export async function createWorkflow(input: CreateWorkflowBody): Promise<{ id: n
           task.timeoutMs ?? DEFAULT_TIMEOUT_MS,
           task.runAt ?? input.runAt ?? null,
           JSON.stringify(task.input),
+          task.maxAttempts ?? MAX_ATTEMPTS,
         ],
       );
       const row = inserted.rows[0];

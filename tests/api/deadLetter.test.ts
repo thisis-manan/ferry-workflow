@@ -84,6 +84,103 @@ test("GET /dead-letter lists failed tasks and retry puts them back", async () =>
     [workflowId],
   );
   expect(workflow.rows[0]?.status).toBe("pending");
+
+  const granted = await pool.query<{ key: string; attempts: number; max_attempts: number }>(
+    `SELECT key, attempts, max_attempts FROM task WHERE workflow_id = $1 ORDER BY key`,
+    [workflowId],
+  );
+  expect(granted.rows).toEqual([
+    { key: "A", attempts: 3, max_attempts: 6 },
+    { key: "B", attempts: 0, max_attempts: 3 },
+  ]);
+});
+
+test("dead-letter retry grants three more attempts after a custom budget", async () => {
+  const created = await fetch(`${baseUrl}/workflows`, {
+    method: "POST",
+    headers: authHeaders(true),
+    body: JSON.stringify({
+      name: "custom-budget",
+      tasks: [{ key: "A", name: "fail", maxAttempts: 8 }],
+    }),
+  });
+  expect(created.status).toBe(201);
+  const { id: workflowId } = (await created.json()) as { id: number };
+
+  for (let attempt = 1; attempt <= 8; attempt += 1) {
+    const task = await claimTask("worker", 30);
+    expect(task?.key).toBe("A");
+    await failTask(task!.id, "worker", task!.attempts, "fail handler");
+    await pool.query(`UPDATE task SET run_at = now() WHERE id = $1`, [task!.id]);
+  }
+
+  const listed = await fetch(`${baseUrl}/dead-letter`, { headers: authHeaders() });
+  const body = (await listed.json()) as { tasks: { id: number; key: string }[] };
+  const parent = body.tasks.find((task) => task.key === "A");
+  const retried = await fetch(`${baseUrl}/dead-letter/${parent?.id}/retry`, {
+    method: "POST",
+    headers: authHeaders(),
+  });
+  expect(retried.status).toBe(200);
+
+  const afterRetry = await pool.query<{ status: string; attempts: number; max_attempts: number }>(
+    `SELECT status, attempts, max_attempts FROM task WHERE workflow_id = $1`,
+    [workflowId],
+  );
+  expect(afterRetry.rows[0]).toEqual({ status: "pending", attempts: 8, max_attempts: 11 });
+
+  for (let attempt = 9; attempt <= 11; attempt += 1) {
+    const task = await claimTask("worker", 30);
+    expect(task?.attempts).toBe(attempt);
+    await failTask(task!.id, "worker", task!.attempts, "fail handler");
+    await pool.query(`UPDATE task SET run_at = now() WHERE id = $1`, [task!.id]);
+  }
+
+  const exhausted = await pool.query<{ status: string; attempts: number; max_attempts: number }>(
+    `SELECT status, attempts, max_attempts FROM task WHERE workflow_id = $1`,
+    [workflowId],
+  );
+  expect(exhausted.rows[0]).toEqual({ status: "failed", attempts: 11, max_attempts: 11 });
+});
+
+test("dead-letter retry keeps a never-run child maxAttempts", async () => {
+  const created = await fetch(`${baseUrl}/workflows`, {
+    method: "POST",
+    headers: authHeaders(true),
+    body: JSON.stringify({
+      name: "child-budget",
+      tasks: [
+        { key: "A", name: "fail" },
+        { key: "B", name: "echo", dependsOn: ["A"], maxAttempts: 8 },
+      ],
+    }),
+  });
+  expect(created.status).toBe(201);
+  const { id: workflowId } = (await created.json()) as { id: number };
+  await exhaust("A");
+
+  const listed = await fetch(`${baseUrl}/dead-letter`, { headers: authHeaders() });
+  const body = (await listed.json()) as { tasks: { id: number; key: string }[] };
+  const parent = body.tasks.find((task) => task.key === "A");
+  const retried = await fetch(`${baseUrl}/dead-letter/${parent?.id}/retry`, {
+    method: "POST",
+    headers: authHeaders(),
+  });
+  expect(retried.status).toBe(200);
+
+  const tasks = await pool.query<{
+    key: string;
+    status: string;
+    attempts: number;
+    max_attempts: number;
+  }>(
+    `SELECT key, status, attempts, max_attempts FROM task WHERE workflow_id = $1 ORDER BY key`,
+    [workflowId],
+  );
+  expect(tasks.rows).toEqual([
+    { key: "A", status: "pending", attempts: 3, max_attempts: 6 },
+    { key: "B", status: "pending", attempts: 0, max_attempts: 8 },
+  ]);
 });
 
 test("retrying a failed child of a failed parent is rejected", async () => {

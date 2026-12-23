@@ -35,7 +35,10 @@ test("GET /workflows/:id returns workflow and tasks", async () => {
     headers: authHeaders(true),
     body: JSON.stringify({
       name: "demo",
-      tasks: [{ name: "a", input: { eventId: "evt_1" } }, { name: "b" }],
+      tasks: [
+        { name: "a", input: { eventId: "evt_1" }, maxAttempts: 8 },
+        { name: "b" },
+      ],
     }),
   });
   const { id } = (await post.json()) as { id: number };
@@ -44,12 +47,13 @@ test("GET /workflows/:id returns workflow and tasks", async () => {
   expect(res.status).toBe(200);
   const body = (await res.json()) as {
     workflow: { id: number; name: string; status: string };
-    tasks: { name: string; status: string }[];
+    tasks: { name: string; status: string; max_attempts: number }[];
   };
 
   expect(body.workflow).toMatchObject({ id, name: "demo", status: "pending" });
   expect(body.tasks).toHaveLength(2);
   expect(body.tasks.map((t) => t.name)).toEqual(["a", "b"]);
+  expect(body.tasks.map((t) => t.max_attempts)).toEqual([8, 3]);
   expect(body.tasks.every((task) => !("input" in task))).toBe(true);
 });
 

@@ -12,6 +12,7 @@ export type TaskInput = {
   timeoutMs?: number;
   runAt?: string;
   input?: Record<string, unknown>;
+  maxAttempts?: number;
 };
 
 export type NormalizedTask = {
@@ -21,6 +22,7 @@ export type NormalizedTask = {
   timeoutMs?: number;
   runAt?: string;
   input: Record<string, unknown>;
+  maxAttempts?: number;
 };
 
 export class InvalidWorkflowError extends Error {
@@ -38,6 +40,7 @@ export function normalizeTasks(tasks: TaskInput[]): NormalizedTask[] {
     timeoutMs: task.timeoutMs,
     runAt: task.runAt,
     input: task.input ?? {},
+    maxAttempts: task.maxAttempts,
   }));
 }
 
