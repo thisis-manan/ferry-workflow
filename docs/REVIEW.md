@@ -23,6 +23,7 @@ The scheduler is the solid part.
 - Admin routes require `Authorization: Bearer $API_TOKEN`. `GET /health` does not. `GET /dead-letter` pages with `limit` (default 50, max 100) and `offset`. `POST /dead-letter/:id/retry` rejects with `parent_not_done` when a parent is not `done` and is not part of the same retry.
 - Completing a task writes one `task_effects` row in the same transaction as `status = 'done'`, fenced by `locked_by` and `attempts`. The key is `workflowId:taskKey`. A fence miss writes nothing. A conflicting insert rolls the completion back.
 - `send-email` and `chaos-email` return the email. `completeTask` inserts `sent_emails` in that same transaction. Handlers do not write the row themselves.
+- A handler may return `void` or `{ kind: "none" }`. Completion still writes one `task_effects` row and writes no `sent_emails` row. That is the success path for a delivery POST. Ferry does not add a webhook effect table. The subscriber must treat `eventId` as the idempotency key.
 - Claim, completion, failure, and expiry record `task_attempts` in the same statement as the task update.
 - A failed `claimTask`, `completeTask`, `failTask`, `releaseLease`, or `requeueExpired` is logged and the loop continues. A failed `completeTask` leaves the lease in place for the reaper. The worker and the reaper close the pool when the loop ends. `SIGINT` and `SIGTERM` abort the reaper sleep, so shutdown does not wait out `REAPER_POLL_MS`.
 

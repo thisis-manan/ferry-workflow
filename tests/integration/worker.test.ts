@@ -313,6 +313,47 @@ test("completing each handler writes one effect row", async () => {
   ]);
 });
 
+test("void and none complete a custom handler without an email row", async () => {
+  registerHandler("deliver-void", async () => {});
+  registerHandler("deliver-none", async () => ({ kind: "none" }));
+  const created = await createWorkflow({
+    name: "delivery",
+    tasks: [
+      { key: "void", name: "deliver-void" },
+      { key: "none", name: "deliver-none" },
+    ],
+  });
+
+  await runWorkerLoop({ workerId: "worker-1", exitWhenIdle: true, leaseSeconds: 30 });
+
+  const tasks = await pool.query<{ key: string; status: string }>(
+    `SELECT key, status FROM task WHERE workflow_id = $1 ORDER BY key`,
+    [created.id],
+  );
+  expect(tasks.rows).toEqual([
+    { key: "none", status: "done" },
+    { key: "void", status: "done" },
+  ]);
+
+  const effects = await pool.query<{ key: string; handler: string; attempt: number }>(
+    `SELECT t.key, e.handler, e.attempt
+     FROM task t
+     JOIN task_effects e ON e.task_id = t.id
+     WHERE t.workflow_id = $1
+     ORDER BY t.key`,
+    [created.id],
+  );
+  expect(effects.rows).toEqual([
+    { key: "none", handler: "deliver-none", attempt: 1 },
+    { key: "void", handler: "deliver-void", attempt: 1 },
+  ]);
+  expect(await effectCounts(`${created.id}:void`)).toEqual({ effects: "1", emails: "0" });
+  expect(await effectCounts(`${created.id}:none`)).toEqual({ effects: "1", emails: "0" });
+
+  const emails = await pool.query<{ count: string }>(`SELECT count(*)::text AS count FROM sent_emails`);
+  expect(emails.rows[0]?.count).toBe("0");
+});
+
 test("a lost completion fence writes no effect", async () => {
   const created = await createWorkflow({
     name: "fence",

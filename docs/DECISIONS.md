@@ -40,8 +40,8 @@ Short record of choices already in the code. Known gaps are in [REVIEW.md](REVIE
 
 ### 007: Delivery is at-least-once
 
-- **Decision:** A crash after the handler returns and before `completeTask` runs the handler again. Completion writes one `task_effects` row keyed by `workflowId:taskKey` in the same transaction as `status = 'done'`. `send-email` and `chaos-email` return the email; `completeTask` inserts `sent_emails` on that transaction too. A conflicting insert rolls the completion back. Failure and lease release write no effect row.
-- **Alternatives:** Exactly-once execution. Handlers writing their own side effect before completion. `ON CONFLICT DO NOTHING` that still marks the task done.
+- **Decision:** A crash after the handler returns and before `completeTask` runs the handler again. Completion writes one `task_effects` row keyed by `workflowId:taskKey` in the same transaction as `status = 'done'`. `send-email` and `chaos-email` return the email; `completeTask` inserts `sent_emails` on that transaction too. A handler may return `void` or `{ kind: "none" }`; that still writes `task_effects` and writes no `sent_emails` row. A successful webhook POST uses that path. Ferry does not add a `sent_webhooks` table. The subscriber must treat `eventId` as the idempotency key. A conflicting insert rolls the completion back. Failure and lease release write no effect row.
+- **Alternatives:** Exactly-once execution. Handlers writing their own side effect before completion. `ON CONFLICT DO NOTHING` that still marks the task done. A webhook-specific effect kind.
 - **Why:** The scheduler can guarantee a single owner of a row, not a single execution of user code. Recording the effect with completion is what makes a retry safe for the database write. An external call still needs its own idempotency.
 
 ### 008: One database, three processes
