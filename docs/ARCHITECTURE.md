@@ -51,13 +51,19 @@ A failed claim, completion write, or requeue is logged and that process keeps po
 
 Create accepts an optional `runAt`. A task `runAt` overrides it. The worker resolves a task name with `getHandler`. `registerHandler` adds a name before the claim loop starts. An embedding program imports `registerHandler`, `getHandler`, and `runWorkerLoop` from `src/worker/embed.ts`, not from `src/worker/index.ts`.
 
+## Lease and task timeout
+
+The lease is how long a claim stays owned without a successful heartbeat. The default lease and the default task `timeoutMs` are both 30 seconds. While the handler runs, the worker heartbeats at about one third of the lease and extends `locked_until`.
+
+The default worker process reads `LEASE_SECONDS`. `runWorkerLoop` uses the `leaseSeconds` option and does not read that env var. Set the lease greater than the longest task `timeoutMs`, or rely on heartbeat to keep the lease alive for the whole handler. A 30 second webhook POST needs one of those two, or the reaper can reclaim the row while `fetch` is still in flight. EventRelay delivery tasks should set `timeoutMs` to the HTTP timeout (Svix uses 30 seconds). A failed heartbeat is treated as a lost lease: that worker does not complete or fail the row.
+
 ## Configuration
 
 | Env | Default | Purpose |
 | ----- | -------- | ------- |
 | `DATABASE_URL` | required | Postgres connection |
 | `API_TOKEN` | required (API process) | Bearer token for admin routes |
-| `LEASE_SECONDS` | `30` | Worker lease duration |
+| `LEASE_SECONDS` | `30` | Lease for the default worker process. Set greater than the longest `timeoutMs`, or rely on heartbeat. Embedders pass `leaseSeconds`. |
 | `REAPER_POLL_MS` | `1000` | Reaper loop interval |
 | `WORKER_ID` | random UUID | Fencing identity |
 

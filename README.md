@@ -47,15 +47,20 @@ const shutdown = new AbortController();
 process.on("SIGINT", () => shutdown.abort());
 process.on("SIGTERM", () => shutdown.abort());
 
+const leaseSeconds = Number(process.env.LEASE_SECONDS);
+
 try {
   await runWorkerLoop({
     workerId: process.env.WORKER_ID ?? "embed-1",
     signal: shutdown.signal,
+    leaseSeconds: Number.isFinite(leaseSeconds) && leaseSeconds > 0 ? leaseSeconds : undefined,
   });
 } finally {
   await pool.end();
 }
 ```
+
+`runWorkerLoop` does not read `LEASE_SECONDS`. Pass `leaseSeconds` yourself. Set it greater than the longest task `timeoutMs`, or rely on heartbeat to extend the lease during the handler. Delivery tasks should set `timeoutMs` to the HTTP timeout.
 
 Run that file with `tsx`. After `tsc`, the same exports are available as `ferry/worker`.
 

@@ -415,6 +415,87 @@ test("an unknown handler fails the attempt", async () => {
   expect(attempt.rows[0]?.error).toBe("unknown handler: not-a-handler");
 });
 
+test("heartbeat extends the lease while a handler runs past one interval", async () => {
+  registerHandler("hold-lease", async (ctx) => {
+    await new Promise<void>((resolve, reject) => {
+      if (ctx.signal.aborted) {
+        reject(new Error("aborted"));
+        return;
+      }
+      const timer = setTimeout(resolve, 2_000);
+      ctx.signal.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(timer);
+          reject(new Error("aborted"));
+        },
+        { once: true },
+      );
+    });
+  });
+  const { id } = await createWorkflow({
+    name: "heartbeat",
+    tasks: [{ name: "hold-lease", timeoutMs: 5_000 }],
+  });
+  const shutdown = new AbortController();
+
+  const loop = runWorkerLoop({
+    workerId: "worker-1",
+    exitWhenIdle: true,
+    maxTasks: 1,
+    leaseSeconds: 1,
+    signal: shutdown.signal,
+  });
+
+  try {
+    let originalUntil: Date | undefined;
+    await waitFor(async () => {
+      const row = await pool.query<{ status: string; locked_until: Date | null }>(
+        `SELECT status, locked_until FROM task WHERE workflow_id = $1`,
+        [id],
+      );
+      if (row.rows[0]?.status !== "running" || row.rows[0].locked_until === null) return false;
+      originalUntil = row.rows[0].locked_until;
+      return true;
+    });
+
+    await waitFor(async () => {
+      const row = await pool.query<{
+        status: string;
+        extended: boolean;
+        original_expired: boolean;
+        live: boolean;
+      }>(
+        `SELECT status,
+                locked_until > $2 AS extended,
+                now() > $2 AS original_expired,
+                locked_until > now() AS live
+         FROM task
+         WHERE workflow_id = $1`,
+        [id, originalUntil],
+      );
+      const current = row.rows[0];
+      return (
+        current?.status === "running" &&
+        current.extended &&
+        current.original_expired &&
+        current.live
+      );
+    });
+
+    await loop;
+
+    const done = await pool.query<{ status: string }>(
+      `SELECT status FROM task WHERE workflow_id = $1`,
+      [id],
+    );
+    expect(done.rows[0]?.status).toBe("done");
+  } finally {
+    shutdown.abort();
+    await loop;
+  }
+});
+
 test("a lost lease aborts the handler and does not complete the task", async () => {
   const { id } = await createWorkflow({
     name: "lease",
