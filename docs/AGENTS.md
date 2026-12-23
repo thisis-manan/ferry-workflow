@@ -1,6 +1,6 @@
 # Notes for coding agents
 
-Ferry is a Postgres-backed workflow engine. Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing a process boundary, and [REVIEW.md](REVIEW.md) before changing claim, lease, retry, or completion behavior. The limitations in that review are known. Do not "fix" one of them unless the task asks for that specific item.
+Ferry is a Postgres-backed workflow engine. Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing a process boundary, and [REVIEW.md](REVIEW.md) before changing claim, lease, retry, or completion behavior. The limitations in that review are known. Do not "fix" one of them unless the task asks for that specific item. Remaining engine work for EventRelay is in [EVENTRELAY.md](EVENTRELAY.md). Implement one item from that plan at a time.
 
 ## Layout
 

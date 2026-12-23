@@ -39,6 +39,7 @@ curl -s http://localhost:3000/health
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, scaling, repo layout |
 | [docs/REVIEW.md](docs/REVIEW.md) | What holds, gaps, roadmap |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Choices already in the code |
+| [docs/EVENTRELAY.md](docs/EVENTRELAY.md) | Remaining Ferry work for EventRelay |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Dev setup and PR expectations |
 
 ## Features
