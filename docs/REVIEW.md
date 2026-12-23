@@ -56,5 +56,3 @@ Dead letter is `task.status = 'failed'` plus the two routes. There is no separat
 ## Possible improvements
 
 The stretch list is still open: task priorities, OpenTelemetry, Prometheus metrics, and autoscaling workers on queue depth. None of those fix the limitations above.
-
-Work required before Ferry can run a full EventRelay runtime (task input, webhook-scale retries, attempt APIs, cancel, idempotent create) is planned in [EVENTRELAY.md](EVENTRELAY.md). That plan does not include EventRelay ingest, signing, or the console.
