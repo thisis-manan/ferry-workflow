@@ -20,6 +20,8 @@ pnpm db:up        # Postgres on localhost:5433 (+ ferry_test)
 pnpm migrate
 pnpm migrate:test
 pnpm dev:api      # http://localhost:3000 — GET /health (no token)
+pnpm dev:worker   # second terminal
+pnpm dev:reaper   # third terminal
 pnpm test
 ```
 
@@ -29,6 +31,38 @@ Full stack in Docker:
 docker compose up -d --build --scale worker=4
 curl -s http://localhost:3000/health
 ```
+
+## Embed a worker
+
+Import the embed module. It registers the built-in handlers and leaves the claim loop stopped until `runWorkerLoop` is called. Register custom handlers first. `src/worker/index.ts` is the default process entry: importing it starts that loop. `DATABASE_URL` must be set before the embed module loads.
+
+```ts
+import { pool, registerHandler, runWorkerLoop } from "./src/worker/embed.js";
+
+registerHandler("deliver", async (ctx) => {
+  // ctx.key, ctx.input, ctx.attempts, ctx.signal
+});
+
+const shutdown = new AbortController();
+process.on("SIGINT", () => shutdown.abort());
+process.on("SIGTERM", () => shutdown.abort());
+
+const leaseSeconds = Number(process.env.LEASE_SECONDS);
+
+try {
+  await runWorkerLoop({
+    workerId: process.env.WORKER_ID ?? "embed-1",
+    signal: shutdown.signal,
+    leaseSeconds: Number.isFinite(leaseSeconds) && leaseSeconds > 0 ? leaseSeconds : undefined,
+  });
+} finally {
+  await pool.end();
+}
+```
+
+`runWorkerLoop` does not read `LEASE_SECONDS`. Pass `leaseSeconds` yourself. Set it greater than the longest task `timeoutMs`, or rely on heartbeat to extend the lease during the handler. Delivery tasks should set `timeoutMs` to the HTTP timeout.
+
+Run that file with `tsx`. After `tsc`, the same exports are available as `ferry/worker`.
 
 ## Documentation
 

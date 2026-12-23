@@ -4,3 +4,4 @@ coverage/
 .env
 .DS_Store
 docker-compose.postgres-only.yml
+docs/EVENTRELAY.md

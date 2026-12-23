@@ -5,6 +5,9 @@ const ctx = {
   taskId: 1,
   workflowId: 1,
   workerId: "worker-1",
+  key: "welcome",
+  input: {},
+  attempts: 1,
   idempotencyKey: "1:welcome",
 };
 

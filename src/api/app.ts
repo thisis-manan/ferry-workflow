@@ -1,7 +1,9 @@
 import { timingSafeEqual } from "node:crypto";
 import express from "express";
+import { JSON_BODY_LIMIT } from "../core/states.js";
 import { pool } from "../db/pool.js";
 import { deadLetterRouter } from "./routes/deadLetter.js";
+import { tasksRouter } from "./routes/tasks.js";
 import { workflowsRouter } from "./routes/workflows.js";
 
 function tokenMatches(got: string, expected: string): boolean {
@@ -32,7 +34,7 @@ function requireApiToken(
 
 export function createApp() {
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: JSON_BODY_LIMIT }));
 
   app.get("/health", async (_req, res) => {
     await pool.query("SELECT 1");
@@ -41,6 +43,7 @@ export function createApp() {
 
   app.use(requireApiToken);
   app.use("/workflows", workflowsRouter);
+  app.use("/tasks", tasksRouter);
   app.use("/dead-letter", deadLetterRouter);
 
   app.use(
@@ -50,6 +53,15 @@ export function createApp() {
       res: express.Response,
       _next: express.NextFunction,
     ) => {
+      if (
+        err &&
+        typeof err === "object" &&
+        "type" in err &&
+        err.type === "entity.too.large"
+      ) {
+        res.status(413).json({ error: "payload_too_large" });
+        return;
+      }
       console.error(err);
       res.status(500).json({ error: "internal_error" });
     },

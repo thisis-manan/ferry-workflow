@@ -84,6 +84,9 @@ export async function runWorkerLoop(options: WorkerLoopOptions): Promise<void> {
             taskId: task.id,
             workflowId: task.workflowId,
             workerId: options.workerId,
+            key: task.key,
+            input: task.input,
+            attempts: task.attempts,
             idempotencyKey: idempotencyKey(task.workflowId, task.key),
             signal: controller.signal,
           }),
@@ -103,9 +106,14 @@ export async function runWorkerLoop(options: WorkerLoopOptions): Promise<void> {
         // A handler that ignored abort and returned is still an aborted run.
         await releaseLease(task.id, options.workerId, task.attempts);
       } else {
-        const ok = await completeTask(task.id, options.workerId, task.attempts, effect);
-        if (!ok) {
-          console.warn(`completeTask did not update task ${task.id} (lost lease?)`);
+        try {
+          const ok = await completeTask(task.id, options.workerId, task.attempts, effect);
+          if (!ok) {
+            console.warn(`completeTask did not update task ${task.id} (lost lease?)`);
+          }
+        } catch (err) {
+          // Handler already succeeded. Leave the lease for the reaper.
+          console.error(`completeTask failed for task ${task.id}`, err);
         }
       }
     } catch (err) {

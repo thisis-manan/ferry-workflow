@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import {
   EffectConflictError,
   idempotencyKey,
@@ -6,10 +6,10 @@ import {
   type TaskEffect,
 } from "../../src/db/queries/effects.js";
 import { createWorkflow } from "../../src/db/queries/workflows.js";
+import * as taskQueries from "../../src/db/queries/tasks.js";
 import { claimTask, completeTask, failTask, requeueExpired } from "../../src/db/queries/tasks.js";
 import { pool } from "../../src/db/pool.js";
-import { getHandler, registerHandler } from "../../src/worker/handlers.js";
-import { runWorkerLoop } from "../../src/worker/worker.js";
+import { getHandler, registerHandler, runWorkerLoop } from "../../src/worker/embed.js";
 import { resetDatabase } from "../helpers/db.js";
 
 beforeAll(() => {
@@ -19,6 +19,7 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await resetDatabase();
 });
 
@@ -86,6 +87,36 @@ test("a failing task is retried then marked failed", async () => {
     [id],
   );
   expect(task.rows[0]).toMatchObject({ status: "failed", attempts: 3 });
+
+  const workflow = await pool.query<{ status: string }>(
+    `SELECT status FROM workflows WHERE id = $1`,
+    [id],
+  );
+  expect(workflow.rows[0]?.status).toBe("failed");
+});
+
+test("a task fails until attempts reach maxAttempts", async () => {
+  const { id } = await createWorkflow({
+    name: "budget",
+    tasks: [{ name: "fail", maxAttempts: 8 }],
+  });
+
+  for (let attempt = 1; attempt <= 8; attempt += 1) {
+    const task = await claimTask("worker-1", 30);
+    expect(task?.attempts).toBe(attempt);
+    await failTask(task!.id, "worker-1", task!.attempts);
+    const row = await pool.query<{ status: string; attempts: number; max_attempts: number }>(
+      `SELECT status, attempts, max_attempts FROM task WHERE workflow_id = $1`,
+      [id],
+    );
+    expect(row.rows[0]?.max_attempts).toBe(8);
+    if (attempt < 8) {
+      expect(row.rows[0]).toMatchObject({ status: "pending", attempts: attempt });
+      await pool.query(`UPDATE task SET run_at = now() WHERE workflow_id = $1`, [id]);
+    } else {
+      expect(row.rows[0]).toMatchObject({ status: "failed", attempts: 8 });
+    }
+  }
 
   const workflow = await pool.query<{ status: string }>(
     `SELECT status FROM workflows WHERE id = $1`,
@@ -217,7 +248,14 @@ test("each claim records an attempt and the outcome", async () => {
 });
 
 async function runHandler(
-  task: { id: number; workflowId: number; key: string; name: string },
+  task: {
+    id: number;
+    workflowId: number;
+    key: string;
+    name: string;
+    input: unknown;
+    attempts: number;
+  },
   workerId: string,
 ): Promise<TaskEffect> {
   return normalizeEffect(
@@ -225,6 +263,9 @@ async function runHandler(
       taskId: task.id,
       workflowId: task.workflowId,
       workerId,
+      key: task.key,
+      input: task.input,
+      attempts: task.attempts,
       idempotencyKey: idempotencyKey(task.workflowId, task.key),
       signal: AbortSignal.timeout(5_000),
     }),
@@ -300,6 +341,47 @@ test("completing each handler writes one effect row", async () => {
     `${created.id}:chaos`,
     `${created.id}:mail`,
   ]);
+});
+
+test("void and none complete a custom handler without an email row", async () => {
+  registerHandler("deliver-void", async () => {});
+  registerHandler("deliver-none", async () => ({ kind: "none" }));
+  const created = await createWorkflow({
+    name: "delivery",
+    tasks: [
+      { key: "void", name: "deliver-void" },
+      { key: "none", name: "deliver-none" },
+    ],
+  });
+
+  await runWorkerLoop({ workerId: "worker-1", exitWhenIdle: true, leaseSeconds: 30 });
+
+  const tasks = await pool.query<{ key: string; status: string }>(
+    `SELECT key, status FROM task WHERE workflow_id = $1 ORDER BY key`,
+    [created.id],
+  );
+  expect(tasks.rows).toEqual([
+    { key: "none", status: "done" },
+    { key: "void", status: "done" },
+  ]);
+
+  const effects = await pool.query<{ key: string; handler: string; attempt: number }>(
+    `SELECT t.key, e.handler, e.attempt
+     FROM task t
+     JOIN task_effects e ON e.task_id = t.id
+     WHERE t.workflow_id = $1
+     ORDER BY t.key`,
+    [created.id],
+  );
+  expect(effects.rows).toEqual([
+    { key: "none", handler: "deliver-none", attempt: 1 },
+    { key: "void", handler: "deliver-void", attempt: 1 },
+  ]);
+  expect(await effectCounts(`${created.id}:void`)).toEqual({ effects: "1", emails: "0" });
+  expect(await effectCounts(`${created.id}:none`)).toEqual({ effects: "1", emails: "0" });
+
+  const emails = await pool.query<{ count: string }>(`SELECT count(*)::text AS count FROM sent_emails`);
+  expect(emails.rows[0]?.count).toBe("0");
 });
 
 test("a lost completion fence writes no effect", async () => {
@@ -404,6 +486,87 @@ test("an unknown handler fails the attempt", async () => {
   expect(attempt.rows[0]?.error).toBe("unknown handler: not-a-handler");
 });
 
+test("heartbeat extends the lease while a handler runs past one interval", async () => {
+  registerHandler("hold-lease", async (ctx) => {
+    await new Promise<void>((resolve, reject) => {
+      if (ctx.signal.aborted) {
+        reject(new Error("aborted"));
+        return;
+      }
+      const timer = setTimeout(resolve, 2_000);
+      ctx.signal.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(timer);
+          reject(new Error("aborted"));
+        },
+        { once: true },
+      );
+    });
+  });
+  const { id } = await createWorkflow({
+    name: "heartbeat",
+    tasks: [{ name: "hold-lease", timeoutMs: 5_000 }],
+  });
+  const shutdown = new AbortController();
+
+  const loop = runWorkerLoop({
+    workerId: "worker-1",
+    exitWhenIdle: true,
+    maxTasks: 1,
+    leaseSeconds: 1,
+    signal: shutdown.signal,
+  });
+
+  try {
+    let originalUntil: Date | undefined;
+    await waitFor(async () => {
+      const row = await pool.query<{ status: string; locked_until: Date | null }>(
+        `SELECT status, locked_until FROM task WHERE workflow_id = $1`,
+        [id],
+      );
+      if (row.rows[0]?.status !== "running" || row.rows[0].locked_until === null) return false;
+      originalUntil = row.rows[0].locked_until;
+      return true;
+    });
+
+    await waitFor(async () => {
+      const row = await pool.query<{
+        status: string;
+        extended: boolean;
+        original_expired: boolean;
+        live: boolean;
+      }>(
+        `SELECT status,
+                locked_until > $2 AS extended,
+                now() > $2 AS original_expired,
+                locked_until > now() AS live
+         FROM task
+         WHERE workflow_id = $1`,
+        [id, originalUntil],
+      );
+      const current = row.rows[0];
+      return (
+        current?.status === "running" &&
+        current.extended &&
+        current.original_expired &&
+        current.live
+      );
+    });
+
+    await loop;
+
+    const done = await pool.query<{ status: string }>(
+      `SELECT status FROM task WHERE workflow_id = $1`,
+      [id],
+    );
+    expect(done.rows[0]?.status).toBe("done");
+  } finally {
+    shutdown.abort();
+    await loop;
+  }
+});
+
 test("a lost lease aborts the handler and does not complete the task", async () => {
   const { id } = await createWorkflow({
     name: "lease",
@@ -471,7 +634,7 @@ test("shutdown releases the current lease", async () => {
   expect(attempt.rows[0]?.outcome).toBe("released");
 });
 
-test("a registered handler runs to completion", async () => {
+test("a custom handler registered before the embed loop runs to completion", async () => {
   registerHandler("ping", async () => {});
   const { id } = await createWorkflow({
     name: "custom",
@@ -485,6 +648,25 @@ test("a registered handler runs to completion", async () => {
     [id],
   );
   expect(row.rows[0]?.status).toBe("done");
+});
+
+test("a registered handler receives key, input, and attempts", async () => {
+  let seen: { key: string; input: unknown; attempts: number } | undefined;
+  registerHandler("capture", async (ctx) => {
+    seen = { key: ctx.key, input: ctx.input, attempts: ctx.attempts };
+  });
+  await createWorkflow({
+    name: "ctx",
+    tasks: [{ key: "deliver", name: "capture", input: { url: "https://example.test" } }],
+  });
+
+  await runWorkerLoop({ workerId: "worker-1", exitWhenIdle: true, maxTasks: 1, leaseSeconds: 30 });
+
+  expect(seen).toEqual({
+    key: "deliver",
+    input: { url: "https://example.test" },
+    attempts: 1,
+  });
 });
 
 test("runAt delays a claim until that time", async () => {
@@ -510,4 +692,26 @@ test("runAt delays a claim until that time", async () => {
   const claimed = await claimTask("worker-1", 30);
   expect(claimed?.key).toBe("soon");
   expect(await claimTask("worker-2", 30)).toBeNull();
+});
+
+test("a failed completeTask leaves the task running", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const { id } = await createWorkflow({
+    name: "complete-down",
+    tasks: [{ name: "echo" }],
+  });
+  vi.spyOn(taskQueries, "completeTask").mockRejectedValueOnce(new Error("db down"));
+
+  await runWorkerLoop({
+    workerId: "worker-1",
+    exitWhenIdle: true,
+    maxTasks: 1,
+    leaseSeconds: 30,
+  });
+
+  const row = await pool.query<{ status: string }>(
+    `SELECT status FROM task WHERE workflow_id = $1`,
+    [id],
+  );
+  expect(row.rows[0]?.status).toBe("running");
 });

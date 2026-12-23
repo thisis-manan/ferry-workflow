@@ -4,6 +4,9 @@ export type TaskContext = {
   taskId: number;
   workflowId: number;
   workerId: string;
+  key: string;
+  input: unknown;
+  attempts: number;
   idempotencyKey: string;
   signal: AbortSignal;
 };

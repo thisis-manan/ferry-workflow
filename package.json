@@ -5,6 +5,13 @@
   "license": "MIT",
   "private": false,
   "type": "module",
+  "exports": {
+    "./package.json": "./package.json",
+    "./worker": {
+      "types": "./src/worker/embed.ts",
+      "default": "./dist/src/worker/embed.js"
+    }
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/thisis-manan/ferry-workflow.git"

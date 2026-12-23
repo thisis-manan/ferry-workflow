@@ -19,6 +19,7 @@ export type ClaimedTask = {
   name: string;
   attempts: number;
   timeoutMs: number;
+  input: unknown;
 };
 
 type ClaimRow = {
@@ -28,6 +29,7 @@ type ClaimRow = {
   name: string;
   attempts: number;
   timeout_ms: number;
+  input: unknown;
 };
 
 function asTask(row: ClaimRow): ClaimedTask {
@@ -38,6 +40,7 @@ function asTask(row: ClaimRow): ClaimedTask {
     name: row.name,
     attempts: row.attempts,
     timeoutMs: row.timeout_ms,
+    input: row.input,
   };
 }
 
@@ -70,7 +73,7 @@ export async function claimTask(
          FOR UPDATE OF t SKIP LOCKED
          LIMIT 1
        )
-       RETURNING id, workflow_id, key, name, attempts, timeout_ms`,
+       RETURNING id, workflow_id, key, name, attempts, timeout_ms, input`,
       [workerId, String(leaseSeconds)],
     );
     const task = rows[0];
@@ -392,7 +395,10 @@ export async function retryDeadTask(
              run_at = now(),
              locked_by = NULL,
              locked_until = NULL,
-             max_attempts = attempts + $2
+             max_attempts = CASE
+               WHEN attempts >= max_attempts THEN attempts + $2
+               ELSE max_attempts
+             END
          WHERE id IN (SELECT id FROM downstream)
          RETURNING id, workflow_id
        ),
