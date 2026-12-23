@@ -9,8 +9,7 @@ import { createWorkflow } from "../../src/db/queries/workflows.js";
 import * as taskQueries from "../../src/db/queries/tasks.js";
 import { claimTask, completeTask, failTask, requeueExpired } from "../../src/db/queries/tasks.js";
 import { pool } from "../../src/db/pool.js";
-import { getHandler, registerHandler } from "../../src/worker/handlers.js";
-import { runWorkerLoop } from "../../src/worker/worker.js";
+import { getHandler, registerHandler, runWorkerLoop } from "../../src/worker/embed.js";
 import { resetDatabase } from "../helpers/db.js";
 
 beforeAll(() => {
@@ -483,7 +482,7 @@ test("shutdown releases the current lease", async () => {
   expect(attempt.rows[0]?.outcome).toBe("released");
 });
 
-test("a registered handler runs to completion", async () => {
+test("a custom handler registered before the embed loop runs to completion", async () => {
   registerHandler("ping", async () => {});
   const { id } = await createWorkflow({
     name: "custom",

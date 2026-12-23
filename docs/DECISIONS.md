@@ -79,3 +79,9 @@ Short record of choices already in the code. Known gaps are in [REVIEW.md](REVIE
 - **Decision:** Create may attach a JSON object to each task. Omitted or empty stores `{}`. Non-objects and serialized input over 64 KiB are rejected. The worker passes `key`, `input`, and `attempts` on the handler context. `GET /tasks/:id` returns that input. `GET /workflows/:id` does not. Ferry does not validate EventRelay's delivery schema.
 - **Alternatives:** Encode job data in `workflow.name`. Validate a delivery schema in Ferry.
 - **Why:** A delivery handler needs URL, event id, and payload on the claimed task. Ferry stays a generic engine; EventRelay owns the payload shape.
+
+### 014: Embed from a module that does not start the loop
+
+- **Decision:** Embedding programs import `registerHandler`, `getHandler`, `runWorkerLoop`, handler types, and `pool` from `src/worker/embed.ts` (`ferry/worker` after build). `src/worker/index.ts` remains the default process entry and still starts the loop on import. Built-in handlers stay registered when the embed module loads.
+- **Alternatives:** Import `worker/index.ts` and hope it does not claim. A second package for the library surface.
+- **Why:** EventRelay needs its own worker process with its own handlers. Starting the default loop on import would claim tasks before those handlers were registered.

@@ -18,7 +18,7 @@ The scheduler is the solid part.
 - A timeout aborts the handler and fails the attempt only after the handler settles. If the handler returns after the deadline, the attempt is still failed.
 - `SIGINT` and `SIGTERM` stop new claims, abort the current handler, and release the lease when this worker still owns the attempt (`outcome = 'released'`). A handler that ignores abort and returns is still released, not completed.
 - `send-email` rejects when `ctx.signal` is already aborted.
-- `registerHandler` adds or replaces a handler on the worker map. Built-in names stay registered. An unknown handler name fails the attempt. It does not run as `echo`.
+- `registerHandler` adds or replaces a handler on the worker map. Built-in names stay registered. An unknown handler name fails the attempt. It does not run as `echo`. Embedding programs import `registerHandler` and `runWorkerLoop` from `src/worker/embed.ts`. Importing `src/worker/index.ts` starts the default worker process.
 - Admin routes require `Authorization: Bearer $API_TOKEN`. `GET /health` does not. `GET /dead-letter` pages with `limit` (default 50, max 100) and `offset`. `POST /dead-letter/:id/retry` rejects with `parent_not_done` when a parent is not `done` and is not part of the same retry.
 - Completing a task writes one `task_effects` row in the same transaction as `status = 'done'`, fenced by `locked_by` and `attempts`. The key is `workflowId:taskKey`. A fence miss writes nothing. A conflicting insert rolls the completion back.
 - `send-email` and `chaos-email` return the email. `completeTask` inserts `sent_emails` in that same transaction. Handlers do not write the row themselves.

@@ -32,6 +32,33 @@ docker compose up -d --build --scale worker=4
 curl -s http://localhost:3000/health
 ```
 
+## Embed a worker
+
+Import the embed module. It registers the built-in handlers and leaves the claim loop stopped until `runWorkerLoop` is called. Register custom handlers first. `src/worker/index.ts` is the default process entry: importing it starts that loop. `DATABASE_URL` must be set before the embed module loads.
+
+```ts
+import { pool, registerHandler, runWorkerLoop } from "./src/worker/embed.js";
+
+registerHandler("deliver", async (ctx) => {
+  // ctx.key, ctx.input, ctx.attempts, ctx.signal
+});
+
+const shutdown = new AbortController();
+process.on("SIGINT", () => shutdown.abort());
+process.on("SIGTERM", () => shutdown.abort());
+
+try {
+  await runWorkerLoop({
+    workerId: process.env.WORKER_ID ?? "embed-1",
+    signal: shutdown.signal,
+  });
+} finally {
+  await pool.end();
+}
+```
+
+Run that file with `tsx`. After `tsc`, the same exports are available as `ferry/worker`.
+
 ## Documentation
 
 | Doc | Contents |
