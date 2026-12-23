@@ -90,6 +90,58 @@ export async function getTasksByWorkflowId(id: string): Promise<TaskRow[]> {
   }));
 }
 
+export type TaskDetailRow = TaskRow & { input: unknown };
+
+export async function getTaskById(id: string): Promise<TaskDetailRow | undefined> {
+  const { rows } = await pool.query<{
+    id: string;
+    workflow_id: string;
+    key: string;
+    name: string;
+    status: string;
+    attempts: number;
+    timeout_ms: number;
+    input: unknown;
+    depends_on: string[] | null;
+    run_at: Date;
+    locked_by: string | null;
+    locked_until: Date | null;
+    created_at: Date;
+  }>(
+    `SELECT t.id, t.workflow_id, t.key, t.name, t.status, t.attempts, t.timeout_ms, t.input, t.run_at,
+            t.locked_by, t.locked_until, t.created_at,
+            COALESCE(
+              array_agg(parent.key ORDER BY parent.key) FILTER (WHERE parent.key IS NOT NULL),
+              '{}'
+            ) AS depends_on
+     FROM task t
+     LEFT JOIN task_dependencies d ON d.task_id = t.id
+     LEFT JOIN task parent ON parent.id = d.depends_on_id
+     WHERE t.id = $1
+     GROUP BY t.id`,
+    [id],
+  );
+
+  const row = rows[0];
+  if (!row) return undefined;
+
+  return {
+    id: Number(row.id),
+    workflow_id: Number(row.workflow_id),
+    key: row.key,
+    name: row.name,
+    status: row.status,
+    attempts: row.attempts,
+    timeout_ms: row.timeout_ms,
+    input: row.input,
+    depends_on: row.depends_on ?? [],
+    run_at: row.run_at,
+    locked_by: row.locked_by,
+    locked_until: row.locked_until,
+    created_at: row.created_at,
+  };
+}
+
 export async function createWorkflow(input: CreateWorkflowBody): Promise<{ id: number }> {
   const tasks = normalizeTasks(input.tasks);
   const problem = validateTasks(tasks);
@@ -111,8 +163,8 @@ export async function createWorkflow(input: CreateWorkflowBody): Promise<{ id: n
     const idByKey = new Map<string, string>();
     for (const task of tasks) {
       const inserted = await client.query<{ id: string }>(
-        `INSERT INTO task (workflow_id, key, name, timeout_ms, run_at)
-         VALUES ($1, $2, $3, $4, COALESCE($5::timestamptz, now()))
+        `INSERT INTO task (workflow_id, key, name, timeout_ms, run_at, input)
+         VALUES ($1, $2, $3, $4, COALESCE($5::timestamptz, now()), $6::jsonb)
          RETURNING id`,
         [
           workflow.id,
@@ -120,6 +172,7 @@ export async function createWorkflow(input: CreateWorkflowBody): Promise<{ id: n
           task.name,
           task.timeoutMs ?? DEFAULT_TIMEOUT_MS,
           task.runAt ?? input.runAt ?? null,
+          JSON.stringify(task.input),
         ],
       );
       const row = inserted.rows[0];

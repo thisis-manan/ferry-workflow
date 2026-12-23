@@ -73,3 +73,9 @@ Short record of choices already in the code. Known gaps are in [REVIEW.md](REVIE
 - **Decision:** Create accepts an optional `runAt`, an ISO-8601 timestamp with an offset. A task may set its own, and that value wins. Otherwise every task uses the workflow time. Omitted means `now()` in SQL.
 - **Alternatives:** Always `now()`. A delay in seconds added on the API clock.
 - **Why:** `run_at` already gates the claim. The caller names an absolute instant. The database clock decides when that instant has passed.
+
+### 013: Task input is opaque JSON
+
+- **Decision:** Create may attach a JSON object to each task. Omitted or empty stores `{}`. Non-objects and serialized input over 64 KiB are rejected. The worker passes `key`, `input`, and `attempts` on the handler context. `GET /tasks/:id` returns that input. `GET /workflows/:id` does not. Ferry does not validate EventRelay's delivery schema.
+- **Alternatives:** Encode job data in `workflow.name`. Validate a delivery schema in Ferry.
+- **Why:** A delivery handler needs URL, event id, and payload on the claimed task. Ferry stays a generic engine; EventRelay owns the payload shape.

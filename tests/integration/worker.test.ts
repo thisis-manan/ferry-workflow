@@ -219,7 +219,14 @@ test("each claim records an attempt and the outcome", async () => {
 });
 
 async function runHandler(
-  task: { id: number; workflowId: number; key: string; name: string },
+  task: {
+    id: number;
+    workflowId: number;
+    key: string;
+    name: string;
+    input: unknown;
+    attempts: number;
+  },
   workerId: string,
 ): Promise<TaskEffect> {
   return normalizeEffect(
@@ -227,6 +234,9 @@ async function runHandler(
       taskId: task.id,
       workflowId: task.workflowId,
       workerId,
+      key: task.key,
+      input: task.input,
+      attempts: task.attempts,
       idempotencyKey: idempotencyKey(task.workflowId, task.key),
       signal: AbortSignal.timeout(5_000),
     }),
@@ -487,6 +497,25 @@ test("a registered handler runs to completion", async () => {
     [id],
   );
   expect(row.rows[0]?.status).toBe("done");
+});
+
+test("a registered handler receives key, input, and attempts", async () => {
+  let seen: { key: string; input: unknown; attempts: number } | undefined;
+  registerHandler("capture", async (ctx) => {
+    seen = { key: ctx.key, input: ctx.input, attempts: ctx.attempts };
+  });
+  await createWorkflow({
+    name: "ctx",
+    tasks: [{ key: "deliver", name: "capture", input: { url: "https://example.test" } }],
+  });
+
+  await runWorkerLoop({ workerId: "worker-1", exitWhenIdle: true, maxTasks: 1, leaseSeconds: 30 });
+
+  expect(seen).toEqual({
+    key: "deliver",
+    input: { url: "https://example.test" },
+    attempts: 1,
+  });
 });
 
 test("runAt delays a claim until that time", async () => {

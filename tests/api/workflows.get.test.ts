@@ -35,7 +35,7 @@ test("GET /workflows/:id returns workflow and tasks", async () => {
     headers: authHeaders(true),
     body: JSON.stringify({
       name: "demo",
-      tasks: [{ name: "a" }, { name: "b" }],
+      tasks: [{ name: "a", input: { eventId: "evt_1" } }, { name: "b" }],
     }),
   });
   const { id } = (await post.json()) as { id: number };
@@ -50,6 +50,7 @@ test("GET /workflows/:id returns workflow and tasks", async () => {
   expect(body.workflow).toMatchObject({ id, name: "demo", status: "pending" });
   expect(body.tasks).toHaveLength(2);
   expect(body.tasks.map((t) => t.name)).toEqual(["a", "b"]);
+  expect(body.tasks.every((task) => !("input" in task))).toBe(true);
 });
 
 test("GET /workflows/:id returns 404 for unknown id", async () => {

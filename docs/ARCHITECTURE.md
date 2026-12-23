@@ -6,7 +6,7 @@ Ferry is a **Postgres-backed workflow scheduler**. The database is the source of
 
 | Process | Role |
 | -------- | ----- |
-| **API** | Create workflows, read status, dead-letter admin |
+| **API** | Create workflows, read workflow and task status, dead-letter admin |
 | **Worker** | Claim one task, run handler, complete or fail |
 | **Reaper** | Re-queue tasks whose `locked_until` expired |
 | **Postgres** | Queues rows, stores DAG edges, attempt history |

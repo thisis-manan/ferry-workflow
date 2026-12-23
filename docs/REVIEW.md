@@ -12,7 +12,8 @@ The scheduler is the solid part.
 - `completeTask`, `failTask`, and `extendLease` all require `status = 'running'`, the same `locked_by`, and the same `attempts`. A worker that lost the lease cannot mark the task done.
 - A failure either sets `run_at` forward with full-jitter backoff or sets the task to `failed` when `attempts` reaches `max_attempts`.
 - The reaper sets an expired lease back to `pending`, or to `failed` when the attempts are used up, and records the attempt as `expired`.
-- Creating a workflow rejects duplicate keys, self-loops, unknown dependencies, cycles, and more than 100 tasks. An optional `runAt` (ISO-8601 with an offset) is stored as `run_at`. A task `runAt` overrides the workflow time. Omitted means `now()`. A failed parent fails its pending descendants inside `refreshWorkflowStatus`, in the same transaction as the task write that caused it.
+- Creating a workflow rejects duplicate keys, self-loops, unknown dependencies, cycles, and more than 100 tasks. An optional `runAt` (ISO-8601 with an offset) is stored as `run_at`. A task `runAt` overrides the workflow time. Omitted means `now()`. Optional task `input` must be a JSON object of at most 64 KiB; omitted stores `{}`. A failed parent fails its pending descendants inside `refreshWorkflowStatus`, in the same transaction as the task write that caused it.
+- `GET /workflows/:id` returns workflow and task status without `input`. `GET /tasks/:id` returns one task including `input`. The worker passes `key`, `input`, and `attempts` to the handler.
 - A lost lease aborts the handler. That worker does not call `completeTask` or `failTask`, and it does not claim another task until the handler settles. A heartbeat query that throws is the same path.
 - A timeout aborts the handler and fails the attempt only after the handler settles. If the handler returns after the deadline, the attempt is still failed.
 - `SIGINT` and `SIGTERM` stop new claims, abort the current handler, and release the lease when this worker still owns the attempt (`outcome = 'released'`). A handler that ignores abort and returns is still released, not completed.
@@ -53,3 +54,5 @@ Dead letter is `task.status = 'failed'` plus the two routes. There is no separat
 ## Possible improvements
 
 The stretch list is still open: task priorities, OpenTelemetry, Prometheus metrics, and autoscaling workers on queue depth. None of those fix the limitations above.
+
+Work required before Ferry can run a full EventRelay runtime (task input, webhook-scale retries, attempt APIs, cancel, idempotent create) is planned in [EVENTRELAY.md](EVENTRELAY.md). That plan does not include EventRelay ingest, signing, or the console.
